@@ -318,7 +318,7 @@ func TestNewAndLinkNameAgentSetupUnderAnAgent(t *testing.T) {
 			API: server.api, Store: store, WorkingDir: emptyDirectory(t, "agent-chat"), Getenv: getenv,
 		}, "--json", "new")
 		result := decodeEvent(t, []byte(stdout))
-		if exit != 0 || result.Next != "oe doctor --wait" {
+		if exit != 0 || result.Next != "oe doctor" {
 			t.Fatalf("oe new failed: exit=%d %s %s", exit, stdout, stderr)
 		}
 		return result

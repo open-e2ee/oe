@@ -144,7 +144,7 @@ func TestNewCreatesSandboxAndWritesTheFiles(t *testing.T) {
 		API: server.api, Store: store, WorkingDir: directory, Getenv: environment(nil),
 	}, "--json", "new")
 	result := decodeEvent(t, []byte(stdout))
-	if exit != 0 || result.Status != "ok" || result.Command != "new" || result.Next != "oe doctor --wait" {
+	if exit != 0 || result.Status != "ok" || result.Command != "new" || result.Next != "oe doctor" {
 		t.Fatalf("oe new failed: exit=%d %s %s", exit, stdout, stderr)
 	}
 	if result.Data["project"] != "acme-chat" || result.Data["product"] != "signal-relay" {
@@ -460,7 +460,7 @@ func TestNewAddsTheDevDependencyAndTheWrittenConfigLoads(t *testing.T) {
 
 	exit, stdout, _ := run(t, Dependencies{API: server.api, Store: store, WorkingDir: directory}, "--json", "new")
 	result := decodeEvent(t, []byte(stdout))
-	if exit != 0 || result.Data["install"] != "pnpm install" || !strings.Contains(result.Message, "Run pnpm install to install @open-e2ee/oe.") || result.Next != "oe doctor --wait" {
+	if exit != 0 || result.Data["install"] != "pnpm install" || !strings.Contains(result.Message, "Run pnpm install to install @open-e2ee/oe.") || result.Next != "oe doctor" {
 		t.Fatalf("oe new did not name the install command: exit=%d %s", exit, stdout)
 	}
 	want := strings.Replace(manifest, "{\n        \"@types/node\"", "{\n        \"@open-e2ee/oe\": \""+Version+"\",\n        \"@types/node\"", 1)
