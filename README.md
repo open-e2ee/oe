@@ -28,13 +28,25 @@ To build the command from source instead, run
 
 ## Start
 
-Run the command in the application directory:
+Run the commands in the application directory. The directory can be empty.
 
 ```bash
 oe new --project my-chat
-npm install
-oe doctor --wait
+oe doctor
 ```
+
+`oe doctor` checks the project, the Sandbox connection, the credentials, and
+the control plane. It does not need a message.
+
+When the directory has a `package.json`, `oe new` adds the `@open-e2ee/oe`
+devDependency and prints the install command, for example `npm install`. Run
+that command. To create a `package.json` in an empty directory, run
+`npm init -y` before `oe new`.
+
+To see the first message go through the Sandbox environment, use the
+[round-trip program of the quickstart](https://docs.open-e2ee.dev/start/quickstart#the-whole-round-trip).
+Start `oe doctor --wait` in a second terminal before you run the program. The
+wait ends when the Relay acknowledges a message that the program sends.
 
 `oe new` creates the project and its Sandbox environment. It needs a session
 but no card. At a terminal, it starts the login when no session is stored. It
