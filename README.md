@@ -9,7 +9,31 @@ developers inspect the command, config, credential, and release contracts.
 
 ## Install
 
-Install the command from npm:
+Install the command with Homebrew on macOS or Linux:
+
+```bash
+brew install open-e2ee/tap/oe
+oe version
+```
+
+The fully qualified name trusts the `oe` formula of the OpenE2EE tap. To
+upgrade, run:
+
+```bash
+brew update
+brew upgrade open-e2ee/tap/oe
+```
+
+If you installed `oe` from the `open-e2ee/oe` tap before, change to the new
+tap:
+
+```bash
+brew uninstall --formula oe
+brew untap open-e2ee/oe
+brew install open-e2ee/tap/oe
+```
+
+Or install the command from npm:
 
 ```bash
 npm install --global @open-e2ee/oe
@@ -854,7 +878,12 @@ for every release artifact. Verify a published artifact with:
 gh attestation verify PATH_TO_ARTIFACT -R open-e2ee/oe
 ```
 
-The repository also contains a Homebrew formula for the native command.
+The Homebrew formula installs the attested macOS and Linux archives of a stable
+release and pins their SHA-256 values. `Formula/oe.rb.in` is its template. For
+each stable release, the release workflow verifies the published archives
+against `checksums.txt` and their attestations, renders the formula with
+`scripts/render-homebrew.mjs`, and pushes it to `open-e2ee/homebrew-tap`. A
+prerelease does not change the formula.
 
 ## Development
 
