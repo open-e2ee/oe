@@ -84,7 +84,15 @@ func (r *runner) project(ctx context.Context, args []string) error {
 	case "upgrade":
 		return r.projectUpgrade(ctx, args[1:])
 	default:
-		return usageError("project", fmt.Sprintf("unknown project command %q", args[0]))
+		message := fmt.Sprintf("unknown project command %q", args[0])
+		// A slug alone in the place of the command is most often a read of
+		// that project, so next names that read. An unknown command with
+		// arguments, such as the removed oe project select PROJECT, keeps the
+		// project help.
+		if len(args) == 1 && validSlug(args[0]) {
+			return &problem{code: "USAGE_ERROR", message: message, next: "oe project show " + args[0], exit: exitUsage}
+		}
+		return usageError("project", message)
 	}
 }
 

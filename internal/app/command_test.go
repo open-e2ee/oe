@@ -143,3 +143,31 @@ func TestHumanRootHelpKeepsGenericTemporaryFailureGuidance(t *testing.T) {
 		t.Fatal("root help made nonidentity retries depend on an identity operation")
 	}
 }
+
+// TestProjectSlugInPlaceOfCommandNamesTheRead proves that a project slug in
+// the place of a project command gives the read of that project as next. An
+// unknown word that is not a slug, or that has arguments after it, keeps the
+// project help.
+func TestProjectSlugInPlaceOfCommandNamesTheRead(t *testing.T) {
+	for _, test := range []struct {
+		args []string
+		next string
+	}{
+		{[]string{"project", "my-chat"}, "oe project show my-chat"},
+		{[]string{"app", "my-chat"}, "oe project show my-chat"},
+		{[]string{"project", "My_Chat"}, "oe help project"},
+		{[]string{"project", "select", "new-chat"}, "oe help project"},
+		{[]string{"project", "--yes=true", "show"}, "oe help project"},
+	} {
+		exit, stdout, _ := run(t, Dependencies{}, append([]string{"--json"}, test.args...)...)
+		failure := decodeEvent(t, []byte(stdout))
+		if exit != exitUsage || failure.Code != "USAGE_ERROR" || failure.Next != test.next {
+			t.Errorf("oe %s: exit=%d code=%s next=%q, want exit=%d USAGE_ERROR next=%q",
+				strings.Join(test.args, " "), exit, failure.Code, failure.Next, exitUsage, test.next)
+		}
+	}
+	exit, _, stderr := run(t, Dependencies{}, "--agent", "no", "project", "my-chat")
+	if exit != exitUsage || stderr != "error: unknown project command \"my-chat\"\nnext: oe project show my-chat\n" {
+		t.Errorf("text output: exit=%d stderr=%q", exit, stderr)
+	}
+}

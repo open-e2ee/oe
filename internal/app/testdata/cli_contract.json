@@ -349,7 +349,7 @@
     "args": ["--agent", "no", "project", "foo"],
     "exit": 2,
     "stdout": "",
-    "stderr": "error: unknown project command \"foo\"\nnext: oe help project\n"
+    "stderr": "error: unknown project command \"foo\"\nnext: oe project show foo\n"
   },
   {
     "name": "auth flag before subcommand",
@@ -1300,7 +1300,7 @@
     "mode": "json",
     "args": ["--json", "project", "foo"],
     "exit": 2,
-    "stdout": "{\"status\":\"error\",\"command\":\"project\",\"error\":\"unknown project command \\\"foo\\\"\",\"code\":\"USAGE_ERROR\",\"next\":\"oe help project\"}\n",
+    "stdout": "{\"status\":\"error\",\"command\":\"project\",\"error\":\"unknown project command \\\"foo\\\"\",\"code\":\"USAGE_ERROR\",\"next\":\"oe project show foo\"}\n",
     "stderr": ""
   },
   {
@@ -2251,7 +2251,7 @@
     "mode": "json-stream",
     "args": ["--json-stream", "project", "foo"],
     "exit": 2,
-    "stdout": "{\"status\":\"error\",\"command\":\"project\",\"error\":\"unknown project command \\\"foo\\\"\",\"code\":\"USAGE_ERROR\",\"next\":\"oe help project\"}\n",
+    "stdout": "{\"status\":\"error\",\"command\":\"project\",\"error\":\"unknown project command \\\"foo\\\"\",\"code\":\"USAGE_ERROR\",\"next\":\"oe project show foo\"}\n",
     "stderr": ""
   },
   {
@@ -3202,7 +3202,7 @@
     "mode": "agent-auto",
     "args": ["project", "foo"],
     "exit": 2,
-    "stdout": "{\"status\":\"error\",\"command\":\"project\",\"error\":\"unknown project command \\\"foo\\\"\",\"code\":\"USAGE_ERROR\",\"next\":\"oe help project\"}\n",
+    "stdout": "{\"status\":\"error\",\"command\":\"project\",\"error\":\"unknown project command \\\"foo\\\"\",\"code\":\"USAGE_ERROR\",\"next\":\"oe project show foo\"}\n",
     "stderr": ""
   },
   {
