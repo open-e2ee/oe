@@ -201,7 +201,7 @@ func (r *runner) new(ctx context.Context, args []string) error {
 		message += fmt.Sprintf(" Run %s to install %s.", install, cliPackage)
 	}
 	message += r.agentSetupHint(directory)
-	return r.out.SuccessNext("new", message, "oe doctor --wait", data)
+	return r.out.SuccessNext("new", message, "oe doctor", data)
 }
 
 // writeNewProject writes the files of a created project under the project
