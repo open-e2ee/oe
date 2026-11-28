@@ -46,7 +46,7 @@ that command. To create a `package.json` in an empty directory, run
 To see the first message go through the Sandbox environment, use the
 [round-trip program of the quickstart](https://docs.open-e2ee.dev/start/quickstart#the-whole-round-trip).
 Start `oe doctor --wait` in a second terminal before you run the program. The
-wait ends when the Relay acknowledges a message that the program sends.
+wait passes when a managed message is acknowledged after the wait starts.
 
 `oe new` creates the project and its Sandbox environment. It needs a session
 but no card. At a terminal, it starts the login when no session is stored. It
