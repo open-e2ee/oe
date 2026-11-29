@@ -111,19 +111,24 @@ func TestEveryDualNameReaderStaysUntilTheContractRelease(t *testing.T) {
 
 // TestPlanMeaningStaysUntilTheContractRelease fails when planMeaning stops
 // reading the two spellings of a plan ID as one plan before v7.0.0, and when
-// oe v7.0.0 ships with planMeaning. The Homebrew formula names the latest oe
-// release. The v7.0.0 contract release removes planMeaning and this test.
+// a v7.0.0 or later release contains planMeaning. The release workflow runs
+// this test with OE_RELEASE_VERSION set to the version of its tag, before it
+// builds or publishes. The v7.0.0 contract release removes planMeaning and
+// this test.
 func TestPlanMeaningStaysUntilTheContractRelease(t *testing.T) {
 	if planMeaning("signal_relay_starter_v1") != planMeaning("relay_starter_v1") {
 		t.Errorf("oe no longer reads signal_relay_starter_v1 and relay_starter_v1 as one plan")
 	}
-	formula := string(mustRead(t, filepath.Join("..", "..", "Formula", "oe.rb")))
-	release := regexp.MustCompile(`refs/tags/v([0-9]+)\.[0-9]+\.[0-9]+`).FindStringSubmatch(formula)
+	version, ok := os.LookupEnv("OE_RELEASE_VERSION")
+	if !ok {
+		return
+	}
+	release := regexp.MustCompile(`^([0-9]+)\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$`).FindStringSubmatch(version)
 	if release == nil {
-		t.Fatalf("the Homebrew formula names no oe release:\n%s", formula)
+		t.Fatalf("OE_RELEASE_VERSION %q is not a release version", version)
 	}
 	if major, err := strconv.Atoi(release[1]); err != nil || major >= 7 {
-		t.Errorf("oe %s shipped with planMeaning; the v7.0.0 contract release removes it", strings.TrimPrefix(release[0], "refs/tags/"))
+		t.Errorf("oe %s contains planMeaning; the v7.0.0 contract release removes it", version)
 	}
 }
 

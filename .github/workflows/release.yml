@@ -30,6 +30,10 @@ jobs:
       - name: Show Node.js version
         run: node --version
       - run: npm ci
+      - name: Check release version guards
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: OE_RELEASE_VERSION="${VERSION#v}" go test -count=1 -run '^TestPlanMeaningStaysUntilTheContractRelease$' ./internal/app/
       - name: Build release
         env:
           VERSION: ${{ github.ref_name }}
@@ -56,11 +60,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ github.ref_name }}
         run: |
-          if gh release view "$VERSION" >/dev/null 2>&1; then
-            gh release upload "$VERSION" dist/artifacts/* --clobber
+          # gh release view also finds a draft release, which the REST
+          # releases/tags endpoint does not return.
+          error=$(mktemp)
+          if release=$(gh release view "$VERSION" --json isDraft,isImmutable 2> "$error"); then
+            if jq -e '.isImmutable == true' <<< "$release" >/dev/null; then
+              echo "$VERSION already has an immutable GitHub release"
+              exit 0
+            fi
+            if jq -e '.isDraft == false' <<< "$release" >/dev/null; then
+              gh release upload "$VERSION" dist/artifacts/* --clobber
+              exit 0
+            fi
+          elif grep -qx 'release not found' "$error"; then
+            prerelease=()
+            if [[ "$VERSION" == *-* ]]; then
+              prerelease=(--prerelease)
+            fi
+            gh release create "$VERSION" --verify-tag --generate-notes --draft "${prerelease[@]}"
           else
-            gh release create "$VERSION" dist/artifacts/* --verify-tag --generate-notes
+            cat "$error" >&2
+            echo "::error::Could not determine whether the GitHub release $VERSION exists"
+            exit 1
           fi
+          # Upload every asset before publication. With release immutability
+          # on, publication locks the assets that the Homebrew formula names.
+          gh release upload "$VERSION" dist/artifacts/* --clobber
+          gh release edit "$VERSION" --draft=false
       - name: Publish native packages
         run: |
           publish_package() {
@@ -87,3 +113,140 @@ jobs:
             fi
           }
           publish_package dist/npm/oe
+
+  homebrew:
+    name: Update the Homebrew tap
+    # The release job publishes the GitHub release and every npm package
+    # first. A failure here leaves those publications in place. Rerun this job
+    # to repair the formula.
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Verify release assets and render the formula
+        id: formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          TAP_APP_ID_CONFIGURED: ${{ vars.HOMEBREW_TAP_APP_ID != '' }}
+          TAP_APP_KEY_CONFIGURED: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY != '' }}
+        run: |
+          release=$(gh release view "$TAG" --json isDraft,isPrerelease,isImmutable)
+          if jq -e '.isPrerelease == true' <<< "$release" >/dev/null; then
+            echo "The stable Homebrew formula skips the prerelease $TAG"
+            exit 0
+          fi
+          if ! jq -e '.isDraft == false' <<< "$release" >/dev/null; then
+            echo "::error::The GitHub release $TAG is not published"
+            exit 1
+          fi
+          if [[ "$TAP_APP_ID_CONFIGURED" != true ]]; then
+            echo "::error::The repository variable HOMEBREW_TAP_APP_ID is missing. Set it on $GITHUB_REPOSITORY to the tap GitHub App ID, then rerun this job."
+            exit 1
+          fi
+          if [[ "$TAP_APP_KEY_CONFIGURED" != true ]]; then
+            echo "::error::The repository secret HOMEBREW_TAP_APP_PRIVATE_KEY is missing. Set it on $GITHUB_REPOSITORY to the tap GitHub App private key, then rerun this job."
+            exit 1
+          fi
+          if ! jq -e '.isImmutable == true' <<< "$release" >/dev/null; then
+            echo "::error::The GitHub release $TAG is not immutable. Enable release immutability on $GITHUB_REPOSITORY, then publish a new version."
+            exit 1
+          fi
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::The stable tag $TAG is not vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          version=${TAG#v}
+          # The attestation records the commit, not the annotated tag object.
+          source_commit=$(git rev-parse HEAD)
+          assets=$(mktemp -d)
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$assets" \
+            --pattern checksums.txt --pattern "oe_${version}_darwin_*.tar.gz" \
+            --pattern "oe_${version}_linux_*.tar.gz"
+
+          for name in checksums.txt "oe_${version}_"{darwin,linux}_{arm64,amd64}.tar.gz; do
+            gh attestation verify "$assets/$name" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$TAG" --source-digest "$source_commit"
+          done
+          (cd "$assets" && sha256sum --check --strict --ignore-missing checksums.txt)
+          node scripts/render-homebrew.mjs "$version" < "$assets/checksums.txt" > "$RUNNER_TEMP/oe.rb"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Create the tap installation token
+        if: steps.formula.outputs.version != ''
+        id: tap-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.HOMEBREW_TAP_APP_ID }}
+          private-key: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY }}
+          owner: open-e2ee
+          repositories: homebrew-tap
+          permission-contents: write
+
+      - name: Check out the Homebrew tap
+        if: steps.formula.outputs.version != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: open-e2ee/homebrew-tap
+          ref: main
+          path: homebrew-tap
+          token: ${{ steps.tap-token.outputs.token }}
+
+      - name: Push the formula to the tap
+        if: steps.formula.outputs.version != ''
+        working-directory: homebrew-tap
+        env:
+          VERSION: ${{ steps.formula.outputs.version }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # A rerun of the same version with the same formula succeeds, and a
+          # different formula for that version fails. A run never replaces a
+          # newer version. A rejected push retries from the newest tap state.
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git checkout --detach origin/main
+            if [[ -f Formula/oe.rb ]]; then
+              # Each release URL names the version. Different versions in one
+              # formula give a multiline value that the check below rejects.
+              current=$(sed -n 's|^      url "https://github.com/open-e2ee/oe/releases/download/v\([0-9][0-9.]*\)/.*|\1|p' Formula/oe.rb | sort -u)
+              if [[ ! "$current" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+                echo "::error::The tap formula has no readable stable version"
+                exit 1
+              fi
+              if [[ "$current" == "$VERSION" ]]; then
+                if ! cmp "$RUNNER_TEMP/oe.rb" Formula/oe.rb; then
+                  echo "::error::The tap already has a different formula for oe $VERSION"
+                  exit 1
+                fi
+                echo "The tap already has this formula for oe $VERSION"
+                exit 0
+              fi
+              if [[ "$(printf '%s\n' "$current" "$VERSION" | sort -V | tail -1)" == "$current" ]]; then
+                echo "The tap already has the newer oe $current"
+                exit 0
+              fi
+            fi
+            mkdir -p Formula
+            cp "$RUNNER_TEMP/oe.rb" Formula/oe.rb
+            git add Formula/oe.rb
+            git commit -m "Update oe to $VERSION"
+            if git push origin HEAD:refs/heads/main; then
+              exit 0
+            fi
+            echo "Tap push attempt $attempt failed"
+          done
+          echo "::error::Could not push the formula for oe $VERSION to the tap"
+          exit 1

@@ -19,16 +19,21 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Render the formula from the checksum manifest of a published release, as the
+# release workflow does for the tap.
+published_version=6.2.0
+curl --fail --silent --show-error --location --max-time 60 \
+  "https://github.com/open-e2ee/oe/releases/download/v$published_version/checksums.txt" \
+  --output "$test_root/checksums.txt"
+
 brew tap-new --no-git "$tap_name"
 tap_root=$(brew --repository "$tap_name")
-cp "$repository_root/Formula/oe.rb" "$tap_root/Formula/oe.rb"
+node "$repository_root/scripts/render-homebrew.mjs" "$published_version" \
+  < "$test_root/checksums.txt" > "$tap_root/Formula/oe.rb"
 brew trust --formula "$tap_name/oe"
-brew audit --strict "$tap_name/oe"
+HOMEBREW_NO_AUTO_UPDATE=1 brew audit --strict "$tap_name/oe"
 HOMEBREW_NO_AUTO_UPDATE=1 brew fetch --force "$tap_name/oe"
 
-# shellcheck disable=SC2016
-published_version=$(ruby -ne 'puts Regexp.last_match(1) if %r{refs/tags/v([^/]+)\.tar\.gz}.match($_)' "$tap_root/Formula/oe.rb")
-test -n "$published_version"
 HOMEBREW_NO_AUTO_UPDATE=1 brew install "$tap_name/oe"
 brew test "$tap_name/oe"
 published_binary="$(brew --prefix "$tap_name/oe")/bin/oe"
@@ -66,27 +71,3 @@ ruby -rjson -ropen3 -e '
   end
 ' "$published_binary"
 brew uninstall --formula --ignore-dependencies "$tap_name/oe"
-
-tar \
-  --exclude=.git \
-  --exclude=bin \
-  --exclude=dist \
-  --exclude=node_modules \
-  --exclude=.release \
-  -czf "$test_root/oe-0.1.0.tar.gz" \
-  -C "$repository_root" .
-checksum=$(shasum -a 256 "$test_root/oe-0.1.0.tar.gz" | awk '{print $1}')
-
-# shellcheck disable=SC2016
-OE_FORMULA_URL="file://$test_root/oe-0.1.0.tar.gz" \
-OE_FORMULA_SHA256="$checksum" \
-ruby -pi -e '
-  if $_.start_with?(%q{  url })
-    $_ = "  url \"#{ENV.fetch("OE_FORMULA_URL")}\"\n  version \"0.1.0\"\n"
-  elsif $_.start_with?(%q{  sha256 })
-    $_ = "  sha256 \"#{ENV.fetch("OE_FORMULA_SHA256")}\"\n"
-  end
-' "$tap_root/Formula/oe.rb"
-
-HOMEBREW_NO_AUTO_UPDATE=1 brew install "$tap_name/oe"
-brew test "$tap_name/oe"

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { access, readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -11,7 +12,8 @@ const required = [
   "packages/oe-linux-x64/package.json",
   "packages/oe-win32-arm64/package.json",
   "packages/oe-win32-x64/package.json",
-  "Formula/oe.rb",
+  "Formula/oe.rb.in",
+  "scripts/render-homebrew.mjs",
   ".github/workflows/release.yml",
   "scripts/test-native-install.mjs",
   "scripts/verify-release-sbom.mjs",
@@ -19,6 +21,47 @@ const required = [
 
 for (const relative of required) {
   await access(path.join(root, relative));
+}
+
+// Each target gets a distinct digest, so a swapped platform mapping fails. A
+// manifest without one platform archive must stop the render.
+const homebrewTargets = [
+  "darwin_arm64",
+  "darwin_amd64",
+  "linux_arm64",
+  "linux_amd64",
+];
+const homebrewVersion = "9.8.7";
+const homebrewManifest = homebrewTargets.map((target, index) => {
+  const digest = String(index + 1).repeat(64);
+  return `${digest}  oe_${homebrewVersion}_${target}.tar.gz\n`;
+});
+const renderer = path.join(root, "scripts/render-homebrew.mjs");
+const rendered = spawnSync(process.execPath, [renderer, homebrewVersion], {
+  input: homebrewManifest.join(""),
+  encoding: "utf8",
+});
+if (rendered.status !== 0)
+  throw new Error(rendered.stderr || "Homebrew render failed");
+for (const [index, target] of homebrewTargets.entries()) {
+  const name = `oe_${homebrewVersion}_${target}.tar.gz`;
+  const digest = String(index + 1).repeat(64);
+  const url = `https://github.com/open-e2ee/oe/releases/download/v${homebrewVersion}/${name}`;
+  if (!rendered.stdout.includes(`url "${url}"\n      sha256 "${digest}"`)) {
+    throw new Error(
+      `Homebrew formula does not pin ${name} to its release checksum`,
+    );
+  }
+}
+const missing = spawnSync(process.execPath, [renderer, homebrewVersion], {
+  input: homebrewManifest.slice(1).join(""),
+  encoding: "utf8",
+});
+if (
+  missing.status !== 1 ||
+  !missing.stderr.includes("missing release checksum")
+) {
+  throw new Error("Homebrew renderer accepted an incomplete manifest");
 }
 
 const cli = JSON.parse(
@@ -98,6 +141,21 @@ for (const contract of [
   "--provenance",
   'tags: ["v*"]',
   "gh release upload",
+  'gh release edit "$VERSION" --draft=false',
+  'OE_RELEASE_VERSION="${VERSION#v}" go test',
+  "needs: release",
+  "gh attestation verify",
+  '--source-ref "refs/tags/$TAG"',
+  '--source-digest "$source_commit"',
+  "node scripts/render-homebrew.mjs",
+  "actions/create-github-app-token@",
+  "app-id: ${{ vars.HOMEBREW_TAP_APP_ID }}",
+  "private-key: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY }}",
+  "owner: open-e2ee\n          repositories: homebrew-tap\n          permission-contents: write",
+  "The repository variable HOMEBREW_TAP_APP_ID is missing",
+  "The repository secret HOMEBREW_TAP_APP_PRIVATE_KEY is missing",
+  "token: ${{ steps.tap-token.outputs.token }}",
+  "git push origin HEAD:refs/heads/main",
   "npm view",
   "\n          cache: false\n",
   "\n          package-manager-cache: false\n",
@@ -110,6 +168,7 @@ for (const contract of [
 for (const forbidden of [
   "workflow_dispatch:",
   "NPM_BOOTSTRAP_TOKEN",
+  "HOMEBREW_TAP_DEPLOY_KEY",
   "cache: true",
   "cache: npm",
   "actions/cache",
