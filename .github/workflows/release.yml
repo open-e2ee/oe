@@ -139,6 +139,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          TAP_APP_ID_CONFIGURED: ${{ vars.HOMEBREW_TAP_APP_ID != '' }}
+          TAP_APP_KEY_CONFIGURED: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY != '' }}
         run: |
           release=$(gh release view "$TAG" --json isDraft,isPrerelease,isImmutable)
           if jq -e '.isPrerelease == true' <<< "$release" >/dev/null; then
@@ -147,6 +149,14 @@ jobs:
           fi
           if ! jq -e '.isDraft == false' <<< "$release" >/dev/null; then
             echo "::error::The GitHub release $TAG is not published"
+            exit 1
+          fi
+          if [[ "$TAP_APP_ID_CONFIGURED" != true ]]; then
+            echo "::error::The repository variable HOMEBREW_TAP_APP_ID is missing. Set it on $GITHUB_REPOSITORY to the tap GitHub App ID, then rerun this job."
+            exit 1
+          fi
+          if [[ "$TAP_APP_KEY_CONFIGURED" != true ]]; then
+            echo "::error::The repository secret HOMEBREW_TAP_APP_PRIVATE_KEY is missing. Set it on $GITHUB_REPOSITORY to the tap GitHub App private key, then rerun this job."
             exit 1
           fi
           if ! jq -e '.isImmutable == true' <<< "$release" >/dev/null; then
@@ -174,28 +184,32 @@ jobs:
           node scripts/render-homebrew.mjs "$version" < "$assets/checksums.txt" > "$RUNNER_TEMP/oe.rb"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - name: Create the tap installation token
+        if: steps.formula.outputs.version != ''
+        id: tap-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.HOMEBREW_TAP_APP_ID }}
+          private-key: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY }}
+          owner: open-e2ee
+          repositories: homebrew-tap
+          permission-contents: write
+
+      - name: Check out the Homebrew tap
+        if: steps.formula.outputs.version != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: open-e2ee/homebrew-tap
+          ref: main
+          path: homebrew-tap
+          token: ${{ steps.tap-token.outputs.token }}
+
       - name: Push the formula to the tap
         if: steps.formula.outputs.version != ''
+        working-directory: homebrew-tap
         env:
-          TAP_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
           VERSION: ${{ steps.formula.outputs.version }}
         run: |
-          if [[ -z "$TAP_KEY" ]]; then
-            echo "::error::The repository secret HOMEBREW_TAP_DEPLOY_KEY is missing. Add the private half of the open-e2ee/homebrew-tap write deploy key, then rerun this job."
-            exit 1
-          fi
-          umask 077
-          key=$(mktemp)
-          hosts=$(mktemp)
-          tap=$(mktemp -d)
-          trap 'rm -f "$key" "$hosts"' EXIT
-          printf '%s\n' "$TAP_KEY" > "$key"
-          # GitHub publishes this host key in its SSH key fingerprints and in
-          # the meta API.
-          printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$hosts"
-          export GIT_SSH_COMMAND="ssh -i '$key' -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='$hosts'"
-          git clone --branch main git@github.com:open-e2ee/homebrew-tap.git "$tap"
-          cd "$tap"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           # A rerun of the same version with the same formula succeeds, and a
