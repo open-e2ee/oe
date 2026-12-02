@@ -400,7 +400,7 @@ const organizationBillingURL = "https://console.open-e2ee.dev/billing"
 
 // paymentMethodLimitRefusal is the console refusal of a Free activation whose
 // default payment method already backs two Free Production projects.
-const paymentMethodLimitRefusal = "This payment method cannot back more Free production projects. Each payment method can back 2 Free projects across all Organizations. Choose a paid plan for this project, or save another payment method as the Organization default on the Billing page."
+const paymentMethodLimitRefusal = "This payment method cannot back more Free projects. Each payment method can back 2 Free projects across all Organizations. Choose a paid plan for this project, or save another payment method as the Organization default on the Billing page."
 
 // pushConsole keeps one project as the console does. A plan compares the
 // policy with the environment, and a deploy of that plan applies the policy
