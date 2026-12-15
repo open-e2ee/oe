@@ -88,6 +88,28 @@ func (c *identityHTTP) keys(ctx context.Context, credential CredentialRequest, s
 	return value, nil
 }
 
+func (c *identityHTTP) LookupSet(ctx context.Context, credential CredentialRequest, command identity.MemberLookupCommand) (identity.MemberLookupResult, error) {
+	if command.Validate() != nil || command.Precondition.Scope.EnvironmentKind != c.address.Environment() {
+		return identity.MemberLookupResult{}, identityTransportFailure("IDENTITY_INPUT_INVALID")
+	}
+	wire := map[string]any{
+		"action":                       "lookup-set",
+		"operationId":                  command.OperationID,
+		"expectedConfigurationVersion": command.ExpectedConfigurationVersion,
+		"setting":                      command.Setting,
+		"precondition":                 command.Precondition,
+	}
+	var value identity.MemberLookupResult
+	if err := c.request(ctx, credential, "lookup-set", wire, &value); err != nil {
+		return identity.MemberLookupResult{}, err
+	}
+	if value.Validate() != nil || value.Setting.OpenLookupEnabled != command.Setting.OpenLookupEnabled ||
+		value.ConfigurationVersion != command.ExpectedConfigurationVersion+1 {
+		return identity.MemberLookupResult{}, identityTransportFailure("IDENTITY_RESULT_INVALID")
+	}
+	return value, nil
+}
+
 func (c *identityHTTP) LifecycleOperation(ctx context.Context, credential CredentialRequest, current AddressedCurrent, id identity.ContractText) (identity.LifecycleStatus, error) {
 	if identity.ValidateResumeOperationID(id) != nil || !current.matches(c.address) {
 		return identity.LifecycleStatus{}, identityTransportFailure("IDENTITY_INPUT_INVALID")

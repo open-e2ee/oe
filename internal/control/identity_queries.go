@@ -36,6 +36,20 @@ func (c *identityHTTP) KeysCurrent(ctx context.Context, credential CredentialReq
 	return c.addressed(value)
 }
 
+func (c *identityHTTP) LookupRead(ctx context.Context, credential CredentialRequest) (identity.MemberLookupState, error) {
+	var value identity.MemberLookupState
+	body := struct {
+		Action string `json:"action"`
+	}{"lookup-read"}
+	if err := c.request(ctx, credential, "lookup-read", body, &value); err != nil {
+		return identity.MemberLookupState{}, err
+	}
+	if value.Validate() != nil || value.Precondition.Scope.EnvironmentKind != c.address.Environment() {
+		return identity.MemberLookupState{}, identityTransportFailure("IDENTITY_RESULT_INVALID")
+	}
+	return value, nil
+}
+
 func (c *identityHTTP) Preview(ctx context.Context, credential CredentialRequest, input identity.PreviewRequest) (identity.PreviewResult, error) {
 	var value identity.PreviewResult
 	if input.Validate() != nil {

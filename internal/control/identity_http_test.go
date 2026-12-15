@@ -390,3 +390,33 @@ func TestIdentityHTTPInvalidClockCannotGrantARequest(t *testing.T) {
 		t.Fatal("invalid clock reached HTTP")
 	}
 }
+
+func TestIdentityHTTPForwardsCLIVersionHeader(t *testing.T) {
+	base, err := identity.ParseControlBaseURL("https://console.example/api/cli")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address, err := NewIdentityAddress(base, "sample", "sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotVersion string
+	client, err := New(base.String(), &http.Client{Transport: identityRoundTrip(func(r *http.Request) (*http.Response, error) {
+		gotVersion = r.Header.Get("OpenE2EE-CLI-Version")
+		return identityResponse(200, currentWire), nil
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.SetCLIVersion("6.1.0")
+	transport, err := client.Identity(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := transport.Current(context.Background(), CredentialRequest{AccessToken: "token"}); err != nil {
+		t.Fatal(err)
+	}
+	if gotVersion != "6.1.0" {
+		t.Fatalf("wanted OpenE2EE-CLI-Version 6.1.0, got %q", gotVersion)
+	}
+}

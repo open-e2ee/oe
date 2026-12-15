@@ -29,6 +29,8 @@ type IdentityTransport interface {
 	KeysReplace(context.Context, CredentialRequest, identity.KeysCommand) (identity.KeysResult, error)
 	KeysStatus(context.Context, CredentialRequest, AddressedCurrent, identity.SelectionOperationID) (identity.KeysResult, error)
 	KeysCancel(context.Context, CredentialRequest, AddressedCurrent, identity.CancellationOperationID, identity.SelectionOperationID) (identity.KeysResult, error)
+	LookupRead(context.Context, CredentialRequest) (identity.MemberLookupState, error)
+	LookupSet(context.Context, CredentialRequest, identity.MemberLookupCommand) (identity.MemberLookupResult, error)
 	LifecycleOperation(context.Context, CredentialRequest, AddressedCurrent, identity.ContractText) (identity.LifecycleStatus, error)
 	LifecycleApply(context.Context, CredentialRequest, AddressedCurrent, identity.LifecycleAttempt, identity.LifecycleInputTarget) (identity.LifecycleStatus, error)
 	LifecycleResume(context.Context, CredentialRequest, AddressedCurrent, identity.ContractText) (identity.LifecycleStatus, error)

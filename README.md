@@ -241,6 +241,10 @@ In that case, edit that field and run `oe config push`.
 Key removal does not revoke existing device credentials.
 Registered devices can still renew with a device proof.
 
+`oe identity lookup show` reads the environment's opt-in open member lookup setting.
+`oe identity lookup enable` and `oe identity lookup disable` update it with `--dry-run`, Production `--yes` consent, and exact replay via `OPEN_E2EE_OPERATION_ID` with `--expected-version N`.
+Enabling open member lookup requires an application-bound identity mode; device-owned environments refuse with `IDENTITY_CHANGE_REFUSED`.
+
 `oe identity lifecycle suspend --target-stdin` refuses registration, linking,
 renewal, recovery and identified requests for the target. It keeps account data
 and devices. Stop issuing assertions for suspended members in your application.

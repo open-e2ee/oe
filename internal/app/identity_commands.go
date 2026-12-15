@@ -114,6 +114,8 @@ func (r *runner) identityCommands(ctx context.Context, args []string) error {
 		err = r.identitySelectCommand(ctx, args[1:])
 	case len(args) > 1 && args[0] == "keys" && args[1] == "rotate":
 		err = r.identityKeysCommand(ctx, args[2:])
+	case len(args) > 1 && args[0] == "lookup":
+		err = r.identityLookupCommand(ctx, args[1:])
 	case len(args) > 1 && args[0] == "lifecycle":
 		err = r.identityLifecycleCommand(ctx, args[1:])
 	case len(args) > 1 && args[0] == "operation":
