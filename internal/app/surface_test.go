@@ -38,11 +38,12 @@ func TestAliasHelpNamesCanonicalCommand(t *testing.T) {
 
 func TestPublicIdentityHelpPublishesExactOperationPaths(t *testing.T) {
 	spec, ok := lookupCommand("identity")
-	if !ok || len(spec.Usage) != 10 {
+	if !ok || len(spec.Usage) != 13 {
 		t.Fatal("identity help omitted a frozen command")
 	}
 	for _, path := range []string{
 		"identity current", "identity select", "identity keys rotate",
+		"identity lookup show", "identity lookup enable", "identity lookup disable",
 		"identity lifecycle target", "identity lifecycle suspend", "identity lifecycle activate",
 		"identity operation status", "identity operation resume", "identity operation cancel",
 	} {

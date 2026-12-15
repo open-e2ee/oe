@@ -14,7 +14,7 @@ import (
 func (r *runner) identity(ctx context.Context, args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
-		case "current", "select", "keys", "lifecycle", "operation":
+		case "current", "select", "keys", "lookup", "lifecycle", "operation":
 			return r.identityCommands(ctx, args)
 		}
 	}
