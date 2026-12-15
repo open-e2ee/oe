@@ -14,11 +14,20 @@ import (
 )
 
 func TestIdentityLookupCommands(t *testing.T) {
+	type committedOp struct {
+		expectedVersion int
+		resultVersion   int
+		enabled         bool
+	}
 	openLookup := false
 	version := 1
 	deviceOwned := false
+	dropResponseAfterCommit := false
+	committed := map[string]committedOp{}
 	var lastOperationID string
+	var lastExpectedVersion int
 	var lastAction string
+	var lastCLIVersion string
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -40,6 +49,7 @@ func TestIdentityLookupCommands(t *testing.T) {
 			action := r.URL.Query().Get("action")
 			env := r.URL.Query().Get("environment")
 			lastAction = action
+			lastCLIVersion = r.Header.Get("OpenE2EE-CLI-Version")
 			if action == "lookup-read" {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"configurationVersion": version,
@@ -48,11 +58,12 @@ func TestIdentityLookupCommands(t *testing.T) {
 						"publishableKey":     "pk_" + env + "_sample",
 						"recoveryGeneration": 1,
 						"scope": map[string]any{
-							"environmentId":   "project_sample_" + env,
-							"environmentKind": env,
-							"projectId":       "project_sample",
-							"protocolProfile": "signal",
-							"relayScopeId":    "aaaaaaaaaaaaaaaaaaaaaa",
+							"environmentId":      "project_sample_" + env,
+							"environmentKind":    env,
+							"projectId":          "project_sample",
+							"protocolProfile":    "signal",
+							"relayScopeId":       "aaaaaaaaaaaaaaaaaaaaaa",
+							"signalRelayScopeId": "aaaaaaaaaaaaaaaaaaaaaa",
 						},
 					},
 				})
@@ -71,6 +82,7 @@ func TestIdentityLookupCommands(t *testing.T) {
 					return
 				}
 				lastOperationID = body.OperationID
+				lastExpectedVersion = body.ExpectedConfigurationVersion
 				if deviceOwned && body.Setting.OpenLookupEnabled {
 					w.WriteHeader(http.StatusConflict)
 					_ = json.NewEncoder(w).Encode(map[string]any{
@@ -79,8 +91,49 @@ func TestIdentityLookupCommands(t *testing.T) {
 					})
 					return
 				}
-				version = body.ExpectedConfigurationVersion + 1
+				// Mirror Relay's exact (operationId, expectedConfigurationVersion, resultConfigurationVersion, setting) replay rule.
+				if prior, exists := committed[body.OperationID]; exists {
+					if prior.expectedVersion != body.ExpectedConfigurationVersion ||
+						prior.resultVersion != body.ExpectedConfigurationVersion+1 ||
+						prior.enabled != body.Setting.OpenLookupEnabled {
+						w.WriteHeader(http.StatusConflict)
+						_ = json.NewEncoder(w).Encode(map[string]any{
+							"code":    "IDENTITY_CONFLICT",
+							"message": "The identity operation conflicts with current state.",
+						})
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"configurationVersion": prior.resultVersion,
+						"setting":              map[string]any{"openLookupEnabled": prior.enabled},
+					})
+					return
+				}
+				if body.ExpectedConfigurationVersion != version {
+					w.WriteHeader(http.StatusConflict)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"code":    "IDENTITY_CONFLICT",
+						"message": "The identity operation conflicts with current state.",
+					})
+					return
+				}
+				nextVersion := body.ExpectedConfigurationVersion + 1
+				version = nextVersion
 				openLookup = body.Setting.OpenLookupEnabled
+				committed[body.OperationID] = committedOp{
+					expectedVersion: body.ExpectedConfigurationVersion,
+					resultVersion:   nextVersion,
+					enabled:         openLookup,
+				}
+				if dropResponseAfterCommit {
+					dropResponseAfterCommit = false
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"code":    "IDENTITY_UNAVAILABLE",
+						"message": "The identity operation is unavailable.",
+					})
+					return
+				}
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"configurationVersion": version,
 					"setting":              map[string]any{"openLookupEnabled": openLookup},
@@ -124,17 +177,25 @@ func TestIdentityLookupCommands(t *testing.T) {
 		return run(t, deps, full...)
 	}
 
-	// 1. Show reads current setting.
+	// 1. Show reads current setting and forwards OpenE2EE-CLI-Version.
 	exit, out, stderr := runLookup("identity", "lookup", "show", "--env", "sandbox")
 	if exit != 0 || stderr != "" {
 		t.Fatalf("lookup show failed: exit=%d out=%s stderr=%s", exit, out, stderr)
 	}
 	event := decodeEvent(t, []byte(out))
-	if event.Command != "identity lookup show" || event.Data["openLookupEnabled"] != false || lastAction != "lookup-read" {
-		t.Fatalf("unexpected lookup show output: %+v", event)
+	if event.Command != "identity lookup show" || event.Data["openLookupEnabled"] != false || lastAction != "lookup-read" || lastCLIVersion != Version {
+		t.Fatalf("unexpected lookup show output: event=%+v cliVersion=%q", event, lastCLIVersion)
 	}
 
-	// 2. Dry-run plans without mutating.
+	// 2. Invalid --expected-version fails before network.
+	lastAction = ""
+	exit, out, _ = runLookup("identity", "lookup", "enable", "--expected-version", "0", "--env", "sandbox")
+	event = decodeEvent(t, []byte(out))
+	if exit != exitUsage || event.Code != "IDENTITY_INPUT_INVALID" || lastAction != "" {
+		t.Fatalf("expected invalid expected-version refusal without HTTP: exit=%d event=%+v lastAction=%q", exit, event, lastAction)
+	}
+
+	// 3. Dry-run plans without mutating.
 	exit, out, stderr = runLookup("identity", "lookup", "enable", "--dry-run", "--env", "sandbox")
 	if exit != 0 || stderr != "" || openLookup {
 		t.Fatalf("lookup enable dry-run failed: exit=%d out=%s stderr=%s", exit, out, stderr)
@@ -144,18 +205,41 @@ func TestIdentityLookupCommands(t *testing.T) {
 		t.Fatalf("unexpected dry-run output: %+v", event)
 	}
 
-	// 3. Enable in sandbox with explicit OPEN_E2EE_OPERATION_ID succeeds.
-	opEnv = "lookup_op_0001"
-	exit, out, stderr = runLookup("identity", "lookup", "enable", "--env", "sandbox")
-	if exit != 0 || stderr != "" || !openLookup || lastOperationID != "lookup_op_0001" {
-		t.Fatalf("lookup enable failed: exit=%d out=%s stderr=%s op=%s", exit, out, stderr, lastOperationID)
-	}
+	// 4. Uncertain write after server commit returns generated operationId, expectedConfigurationVersion, and exact replay command.
+	dropResponseAfterCommit = true
+	exit, out, _ = runLookup("identity", "lookup", "enable", "--env", "sandbox")
 	event = decodeEvent(t, []byte(out))
-	if event.Command != "identity lookup enable" || event.Data["openLookupEnabled"] != true || event.Data["operationId"] != "lookup_op_0001" {
-		t.Fatalf("unexpected enable output: %+v", event)
+	if exit != exitTemporary || event.Code != "IDENTITY_UNAVAILABLE" {
+		t.Fatalf("expected uncertain IDENTITY_UNAVAILABLE: exit=%d event=%+v", exit, event)
+	}
+	generatedOpID, _ := event.Data["operationId"].(string)
+	if generatedOpID == "" || generatedOpID != lastOperationID || event.Data["expectedConfigurationVersion"] != float64(1) {
+		t.Fatalf("missing recovery metadata in uncertain failure: event=%+v lastOp=%q", event, lastOperationID)
+	}
+	expectedReplay := "OPEN_E2EE_OPERATION_ID=" + generatedOpID + " oe identity lookup enable --expected-version 1 --env sandbox"
+	if !strings.Contains(event.Error, expectedReplay) || event.Next != "oe identity lookup show --env sandbox" {
+		t.Fatalf("missing replay guidance: error=%q next=%q", event.Error, event.Next)
 	}
 
-	// 4. Production change without --yes requires explicit consent.
+	// 5. Replaying the exact committed command with --expected-version 1 succeeds even though lookup-read now sees version 2.
+	opEnv = generatedOpID
+	exit, out, stderr = runLookup("identity", "lookup", "enable", "--expected-version", "1", "--env", "sandbox")
+	if exit != 0 || stderr != "" || !openLookup || lastExpectedVersion != 1 || version != 2 {
+		t.Fatalf("exact replay after commit failed: exit=%d out=%s stderr=%s lastExpectedVersion=%d version=%d", exit, out, stderr, lastExpectedVersion, version)
+	}
+	event = decodeEvent(t, []byte(out))
+	if event.Data["configurationVersion"] != float64(2) || event.Data["openLookupEnabled"] != true || event.Data["operationId"] != generatedOpID {
+		t.Fatalf("unexpected replay output: %+v", event)
+	}
+
+	// 6. Replaying with the same operation ID but changed setting returns IDENTITY_CONFLICT with operation metadata.
+	exit, out, _ = runLookup("identity", "lookup", "disable", "--expected-version", "1", "--env", "sandbox")
+	event = decodeEvent(t, []byte(out))
+	if exit != exitFailure || event.Code != "IDENTITY_CONFLICT" || event.Data["operationId"] != generatedOpID {
+		t.Fatalf("expected IDENTITY_CONFLICT on mutated replay: exit=%d event=%+v", exit, event)
+	}
+
+	// 7. Production change without --yes requires explicit consent.
 	opEnv = ""
 	exit, out, _ = runLookup("identity", "lookup", "disable", "--env", "production")
 	event = decodeEvent(t, []byte(out))
@@ -163,13 +247,13 @@ func TestIdentityLookupCommands(t *testing.T) {
 		t.Fatalf("expected production confirmation refusal: exit=%d event=%+v", exit, event)
 	}
 
-	// 5. Production disable with --yes succeeds.
+	// 8. Production disable with --yes succeeds.
 	exit, out, stderr = runLookup("identity", "lookup", "disable", "--yes", "--env", "production")
-	if exit != 0 || stderr != "" || openLookup {
-		t.Fatalf("lookup disable in production failed: exit=%d out=%s stderr=%s", exit, out, stderr)
+	if exit != 0 || stderr != "" || openLookup || version != 3 {
+		t.Fatalf("lookup disable in production failed: exit=%d out=%s stderr=%s version=%d", exit, out, stderr, version)
 	}
 
-	// 6. Device-owned refusal propagates IDENTITY_CHANGE_REFUSED cleanly.
+	// 9. Device-owned refusal propagates IDENTITY_CHANGE_REFUSED cleanly.
 	deviceOwned = true
 	exit, out, _ = runLookup("identity", "lookup", "enable", "--env", "sandbox")
 	event = decodeEvent(t, []byte(out))

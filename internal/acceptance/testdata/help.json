@@ -64,8 +64,8 @@
           "oe identity select [--dry-run] [--yes] [--env sandbox|production]",
           "oe identity keys rotate --keys PATH [--dry-run] [--yes] [--env sandbox|production]",
           "oe identity lookup show [--env sandbox|production]",
-          "oe identity lookup enable [--dry-run] [--yes] [--env sandbox|production]",
-          "oe identity lookup disable [--dry-run] [--yes] [--env sandbox|production]",
+          "oe identity lookup enable [--expected-version N] [--dry-run] [--yes] [--env sandbox|production]",
+          "oe identity lookup disable [--expected-version N] [--dry-run] [--yes] [--env sandbox|production]",
           "oe identity lifecycle target --target-stdin [--env sandbox|production]",
           "oe identity lifecycle suspend --target-stdin [--dry-run] [--yes] [--env sandbox|production]",
           "oe identity lifecycle activate --target-stdin [--dry-run] [--yes] [--env sandbox|production]",
@@ -149,10 +149,7 @@
       }
     ],
     "exitCodes": [
-      {
-        "code": 0,
-        "meaning": "The command succeeded."
-      },
+      { "code": 0, "meaning": "The command succeeded." },
       {
         "code": 1,
         "meaning": "The command failed. The error and its code tell why."
@@ -195,14 +192,8 @@
         "name": "--control-url URL",
         "summary": "Use another control API. It must use HTTPS except on loopback."
       },
-      {
-        "name": "-h, --help",
-        "summary": "Show help."
-      },
-      {
-        "name": "--version",
-        "summary": "Print the CLI version."
-      }
+      { "name": "-h, --help", "summary": "Show help." },
+      { "name": "--version", "summary": "Print the CLI version." }
     ]
   }
 }

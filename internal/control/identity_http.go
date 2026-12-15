@@ -53,6 +53,7 @@ type identityHTTP struct {
 	address          IdentityAddress
 	client           http.Client
 	protectionBypass string
+	cliVersion       string
 	now              func() time.Time
 }
 
@@ -91,7 +92,7 @@ func (c *Client) Identity(address IdentityAddress) (IdentityTransport, error) {
 	}
 	// Identity never uses a caller cookie jar or follows a changed destination.
 	client.Jar = nil
-	return &identityHTTP{address: address, client: client, protectionBypass: c.protectionBypass, now: time.Now}, nil
+	return &identityHTTP{address: address, client: client, protectionBypass: c.protectionBypass, cliVersion: c.cliVersion, now: time.Now}, nil
 }
 
 // A timer notification can lag its logical deadline. Check both at each phase.
@@ -142,6 +143,9 @@ func (c *identityHTTP) request(ctx context.Context, credential CredentialRequest
 	}
 	if c.protectionBypass != "" {
 		request.Header.Set("x-vercel-protection-bypass", c.protectionBypass)
+	}
+	if c.cliVersion != "" {
+		request.Header.Set("OpenE2EE-CLI-Version", c.cliVersion)
 	}
 	if !c.callCurrent(callContext) {
 		return identityTransportFailure("IDENTITY_UNAVAILABLE")
