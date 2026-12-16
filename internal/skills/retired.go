@@ -66,6 +66,9 @@ var writtenDigests = map[string]bool{
 // what it did, or nil when root has no entry of the retired name.
 func removeRetired(root, name string) (*Retirement, error) {
 	retired := retiredNames[name]
+	if retired == "" {
+		return nil, nil
+	}
 	agents := filepath.Join(root, ".agents", "skills", retired)
 	claude := filepath.Join(root, ".claude", "skills", retired)
 	agentsState, err := writtenCopy(agents)

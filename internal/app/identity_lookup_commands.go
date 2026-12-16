@@ -12,12 +12,12 @@ import (
 
 func (r *runner) identityLookupCommand(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return identityInputFailure()
+		return identityInputProblem("oe identity lookup requires show, enable, or disable.")
 	}
 	switch args[0] {
 	case "show":
 		if len(args) != 1 {
-			return identityInputFailure()
+			return identityInputProblem("oe identity lookup show accepts no additional arguments.")
 		}
 		return r.identityLookupShowCommand(ctx)
 	case "enable":
@@ -25,7 +25,7 @@ func (r *runner) identityLookupCommand(ctx context.Context, args []string) error
 	case "disable":
 		return r.identityLookupSetCommand(ctx, "disable", false, args[1:])
 	default:
-		return identityInputFailure()
+		return identityInputProblem("oe identity lookup requires show, enable, or disable.")
 	}
 }
 
@@ -97,7 +97,7 @@ func (r *runner) identityLookupSetCommand(ctx context.Context, verb string, enab
 	options.flags(flags, true)
 	expectedVersionFlag := flags.Uint64("expected-version", 0, "expected configuration version for replay or optimistic concurrency")
 	if parseFlags(flags, "identity", args) != nil {
-		return identityInputFailure()
+		return identityFlagFailure(flags)
 	}
 	hasExpectedVersion := false
 	flags.Visit(func(f *flag.Flag) {
@@ -106,7 +106,7 @@ func (r *runner) identityLookupSetCommand(ctx context.Context, verb string, enab
 		}
 	})
 	if hasExpectedVersion && (*expectedVersionFlag < 1 || *expectedVersionFlag >= identity.MaximumSafeInteger) {
-		return identityInputFailure()
+		return identityInputProblem("--expected-version must be a positive safe integer.")
 	}
 	operationID, err := r.identityMutationOperationID(identity.SelectionApplyAction, "")
 	if err != nil {

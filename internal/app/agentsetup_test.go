@@ -17,7 +17,7 @@ import (
 )
 
 // skillNames are the skills that oe agent setup installs.
-var skillNames = []string{"open-e2ee-signal-relay-config", "open-e2ee-signal-relay-notifications", "open-e2ee-signal-relay-production", "open-e2ee-signal-relay-setup"}
+var skillNames = []string{"open-e2ee-signal-relay-config", "open-e2ee-signal-relay-identity", "open-e2ee-signal-relay-notifications", "open-e2ee-signal-relay-production", "open-e2ee-signal-relay-setup"}
 
 // repositorySkill reads skills/<name>/SKILL.md from this repository on disk,
 // so the test does not depend on the embed that it checks.
@@ -288,7 +288,7 @@ func TestAgentSetupCheckWritesNothing(t *testing.T) {
 	exit, stdout, _ = run(t, dependencies, "--json", "agent", "setup", "--check")
 	stale := decodeEvent(t, []byte(stdout))
 	want := []string{
-		"open-e2ee-signal-relay-config current", "open-e2ee-signal-relay-notifications current",
+		"open-e2ee-signal-relay-config current", "open-e2ee-signal-relay-identity current", "open-e2ee-signal-relay-notifications current",
 		"open-e2ee-signal-relay-production changed", "open-e2ee-signal-relay-setup missing",
 	}
 	if exit != exitFailure || stale.Code != "SKILLS_NOT_CURRENT" || !slices.Equal(skillStates(t, stale), want) {

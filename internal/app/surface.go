@@ -48,7 +48,7 @@ const identityLifecycleHelp = "For normal key rotation, add the new public key w
 	"Use oe identity operation resume --operation-id ID to continue the same lifecycle change. Permanently revoked devices stay revoked.\n\n" +
 	"Previously issued anonymous capabilities, attachment URLs, sender certificates and group tokens keep their independent expiry and policy. " +
 	"OpenE2EE Signal Protocol Relay cannot recall downloaded or decrypted content. Provider sign-in cannot recover a lost device-owned account key. " +
-	"See https://docs.open-e2ee.dev/signal-relay for the key rotation and account lifecycle procedures."
+	"See https://docs.open-e2ee.dev/signal-relay/identity for the key rotation, member lookup, and account lifecycle procedures."
 
 var commandSurface = []commandSpec{
 	{"new", "Create a project and its Sandbox environment, then write open-e2ee.config.ts, the OpenE2EE Signal Protocol Relay connection in .env.local, and the @open-e2ee/oe devDependency.", []string{
@@ -67,7 +67,7 @@ var commandSurface = []commandSpec{
 	{"doctor", "Check the config, session, project, and OpenE2EE Signal Protocol Relay connection of the selected environment. With --wait, then wait for the first acknowledged Sandbox message.", []string{
 		"oe doctor [--env sandbox|production] [--wait] [--timeout DURATION]",
 	}},
-	{"identity", "Check a public draft identity profile. External ES256 checks send a fresh registration assertion from stdin to the authenticated Console verifier. The assertion is transient. Device-owned checks use no assertion. Results are historical and do not verify installed configuration, device admission, member binding, exchange or lifecycle. Current and dry-run read installed authority. The server holds each selection, keys rotation and lifecycle operation. Status reads an operation by its ID, or the current operation without one. Lifecycle status without an ID needs --target-stdin. Production changes need explicit consent.\n\n" + identityLifecycleHelp, []string{
+	{"identity", "Check a public draft identity profile. External ES256 checks send a fresh registration assertion from stdin to the authenticated Console verifier. The assertion is transient. Device-owned checks use no assertion. Results are historical and do not verify installed configuration, device admission, member binding, exchange or lifecycle. Current and dry-run read installed authority. Lookup show, enable, and disable manage opt-in open member lookup. The server holds each selection, keys rotation and lifecycle operation. Status reads an operation by its ID, or the current operation without one. Lifecycle status without an ID needs --target-stdin. Production changes need explicit consent.\n\n" + identityLifecycleHelp, []string{
 		"oe identity check --profile PATH [--assertion-stdin] [--env sandbox|production]",
 		"oe identity current [--env sandbox|production]",
 		"oe identity select [--dry-run] [--yes] [--env sandbox|production]",

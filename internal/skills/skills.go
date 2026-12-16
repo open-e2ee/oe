@@ -106,8 +106,11 @@ func Check(root string) ([]Status, error) {
 // its retired name.
 func Installed(root string) bool {
 	for _, name := range Names() {
-		retired := retiredNames[name]
-		for _, file := range []string{agentsFile(root, name), claudeFile(root, name), agentsFile(root, retired), claudeFile(root, retired)} {
+		files := []string{agentsFile(root, name), claudeFile(root, name)}
+		if retired := retiredNames[name]; retired != "" {
+			files = append(files, agentsFile(root, retired), claudeFile(root, retired))
+		}
+		for _, file := range files {
 			if _, err := os.Stat(file); err == nil {
 				return true
 			}

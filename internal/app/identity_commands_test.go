@@ -491,6 +491,7 @@ func TestPublicIdentityRejectsPrivateArguments(t *testing.T) {
 		{"identity", "select", "--dry-run", "--operation-id", "PRIVATE_ARGUMENT_SENTINEL"},
 		{"identity", "select", "PRIVATE_ARGUMENT_SENTINEL"},
 		{"identity", "lifecycle", "suspend", "--target", "PRIVATE_ARGUMENT_SENTINEL"},
+		{"identity", "operation", "PRIVATE_ARGUMENT_SENTINEL", "extra"},
 		{"identity", "operation", "resume", "--kind", "lifecycle"},
 	} {
 		f := publicIdentityTestFixture(t, `{"mode":"device-owned"}`)

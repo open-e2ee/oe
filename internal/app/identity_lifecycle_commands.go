@@ -11,11 +11,11 @@ import (
 func readIdentityTarget(reader io.Reader) (identity.LifecycleInputTarget, error) {
 	var value identity.LifecycleInputTarget
 	if reader == nil {
-		return value, identityInputFailure()
+		return value, identityInputProblem("Supply a lifecycle target JSON object on stdin.")
 	}
 	data, err := io.ReadAll(io.LimitReader(reader, 100001))
 	if err != nil || len(data) > 100000 || json.Unmarshal(data, &value) != nil {
-		return identity.LifecycleInputTarget{}, identityInputFailure()
+		return identity.LifecycleInputTarget{}, identityInputProblem("Could not parse lifecycle target JSON from stdin (must be valid JSON within 100,000 bytes).")
 	}
 	return value, nil
 }
@@ -23,7 +23,7 @@ func readIdentityTarget(reader io.Reader) (identity.LifecycleInputTarget, error)
 func (r *runner) identityLifecycleCommand(ctx context.Context, args []string) error {
 	action := args[0]
 	if action != "target" && action != "suspend" && action != "activate" {
-		return identityInputFailure()
+		return identityInputProblem("oe identity lifecycle requires target, suspend, or activate.")
 	}
 	options := identityCommandOptions{}
 	flags := newFlags("identity lifecycle " + action)
@@ -31,8 +31,11 @@ func (r *runner) identityLifecycleCommand(ctx context.Context, args []string) er
 	if action != "target" {
 		options.flags(flags, true)
 	}
-	if parseFlags(flags, "identity", args[1:]) != nil || !*targetStdin {
-		return identityInputFailure()
+	if parseFlags(flags, "identity", args[1:]) != nil {
+		return identityFlagFailure(flags)
+	}
+	if !*targetStdin {
+		return identityInputProblem("oe identity lifecycle " + action + " requires --target-stdin.")
 	}
 	if action != "target" {
 		if err := r.identityLifecycleOperationIDRefusal(); err != nil {

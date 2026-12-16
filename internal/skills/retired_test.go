@@ -183,13 +183,14 @@ func TestInstalledCountsARetiredName(t *testing.T) {
 	}
 }
 
-func TestEverySkillHasARetiredName(t *testing.T) {
-	for _, name := range Names() {
-		if retiredNames[name] == "" {
-			t.Errorf("%s has no retired name", name)
+func TestRetiredNamesMapToCurrentSkills(t *testing.T) {
+	names := Names()
+	for skill, retired := range retiredNames {
+		if !slices.Contains(names, skill) {
+			t.Errorf("retiredNames references unknown skill %q", skill)
 		}
-	}
-	if len(retiredNames) != len(Names()) {
-		t.Fatalf("retiredNames has %d entries for %d skills", len(retiredNames), len(Names()))
+		if retired == "" {
+			t.Errorf("retiredNames has empty retired name for %q", skill)
+		}
 	}
 }

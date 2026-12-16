@@ -20,7 +20,7 @@ func (r *runner) identity(ctx context.Context, args []string) error {
 	}
 	invalid := func(message string) error { return usageError("identity", message) }
 	if len(args) == 0 || args[0] != "check" {
-		return invalid("use oe identity check with a public profile file")
+		return invalid("use oe identity check, current, select, keys, lookup, lifecycle, or operation")
 	}
 	flags := newFlags("identity check")
 	profilePath := flags.String("profile", "", "public identity profile JSON file")
