@@ -155,6 +155,9 @@ func validIdentityOperationID(kind identity.Kind, id string) bool {
 // names. Cancel and resume always name the operation.
 func (r *runner) identityOperationCommand(ctx context.Context, args []string) error {
 	verb := args[0]
+	if verb != "status" && verb != "resume" && verb != "cancel" {
+		return identityInputProblem("oe identity operation requires status, resume, or cancel.")
+	}
 	options := identityCommandOptions{}
 	flags := newFlags("identity operation " + verb)
 	kindFlag := flags.String("kind", "", "operation kind: selection, keys-only or lifecycle")
