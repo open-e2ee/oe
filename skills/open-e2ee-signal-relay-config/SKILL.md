@@ -75,7 +75,10 @@ change Production, use the `open-e2ee-signal-relay-production` skill.
 ## Pull the console policy
 
 `oe config pull` writes the Relay policy of each active environment into
-`open-e2ee.config.ts`. It changes only the values and keeps the comments.
+`open-e2ee.config.ts`. It changes only the values and keeps the comments. Pass
+`--identity` (`oe config pull --identity`) to also pull public identity fields
+into each environment section; use the `open-e2ee-signal-relay-identity` skill
+for identity profile changes, key rotation, open member lookup, and lifecycle.
 
 1. Run `oe config pull --dry-run`. It shows the changes and writes nothing.
 2. Run `oe config pull`. An added value needs no consent.

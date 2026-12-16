@@ -166,13 +166,13 @@ func (r *runner) identityOperationCommand(ctx context.Context, args []string) er
 		options.flags(flags, false)
 	}
 	if parseFlags(flags, "identity", args[1:]) != nil {
-		return identityInputFailure()
+		return identityFlagFailure(flags)
 	}
 	kind, id := identity.Kind(*kindFlag), *idFlag
 	action := identityOperationAction(verb, kind)
 	if action == "" || id != "" && !validIdentityOperationID(kind, id) || id == "" && verb != "status" ||
 		targetStdin && (kind != identity.Lifecycle || id != "") || kind == identity.Lifecycle && verb == "status" && id == "" && !targetStdin {
-		return identityInputFailure()
+		return identityInputProblem("Specify a valid --kind (selection, keys-only, or lifecycle) and matching --operation-id or --target-stdin.")
 	}
 	if action.Cancel() {
 		if err := r.identityOperationEnvironment(action, id); err != nil {

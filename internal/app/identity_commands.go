@@ -30,7 +30,18 @@ func (v *identityCommandOptions) flags(flags *flag.FlagSet, dryRun bool) {
 }
 
 func identityInputFailure() error {
-	return &problem{code: "IDENTITY_INPUT_INVALID", message: "The identity command input is invalid.", next: "oe help identity", exit: exitUsage}
+	return identityInputProblem("The identity command input is invalid.")
+}
+
+func identityInputProblem(message string) error {
+	return &problem{code: "IDENTITY_INPUT_INVALID", message: message, next: "oe help identity", exit: exitUsage}
+}
+
+func identityFlagFailure(flags *flag.FlagSet) error {
+	if flags.NArg() > 0 {
+		return identityInputProblem("oe " + flags.Name() + " does not accept positional arguments. Pass private inputs only on stdin.")
+	}
+	return identityInputProblem("Invalid flags for oe " + flags.Name() + ". Run oe help identity for valid flags.")
 }
 
 func identityCommandProblem(code, message, next string, exit int) *problem {
@@ -121,7 +132,7 @@ func (r *runner) identityCommands(ctx context.Context, args []string) error {
 	case len(args) > 1 && args[0] == "operation":
 		err = r.identityOperationCommand(ctx, args[1:])
 	default:
-		err = identityInputFailure()
+		err = identityInputProblem("Unknown identity subcommand. Use check, current, select, keys, lookup, lifecycle, or operation.")
 	}
 	return identityPublicFailure(err)
 }
@@ -252,7 +263,7 @@ func (r *runner) identitySelectCommand(ctx context.Context, args []string) error
 	flags := newFlags("identity select")
 	options.flags(flags, true)
 	if parseFlags(flags, "identity", args) != nil {
-		return identityInputFailure()
+		return identityFlagFailure(flags)
 	}
 	if err := r.identityOperationEnvironment(identity.SelectionApplyAction, ""); err != nil {
 		return err
@@ -294,16 +305,22 @@ func (r *runner) identitySelectCommand(ctx context.Context, args []string) error
 func readIdentityPublicFile(path string, result any) error {
 	file, err := os.Open(path)
 	if err != nil {
-		return identityInputFailure()
+		return identityInputProblem("The public identity JSON file could not be opened.")
 	}
 	defer file.Close()
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 100000 {
-		return identityInputFailure()
+	if err != nil || !info.Mode().IsRegular() {
+		return identityInputProblem("The public identity JSON path must be a regular file.")
+	}
+	if info.Size() > 100000 {
+		return identityInputProblem("The public identity JSON file exceeds the 100,000-byte limit.")
 	}
 	data, err := io.ReadAll(io.LimitReader(file, 100001))
-	if err != nil || len(data) > 100000 || json.Unmarshal(data, result) != nil {
-		return identityInputFailure()
+	if err != nil || len(data) > 100000 {
+		return identityInputProblem("The public identity JSON file could not be read or exceeds the 100,000-byte limit.")
+	}
+	if err := json.Unmarshal(data, result); err != nil {
+		return identityInputProblem("The public identity JSON file is not valid JSON.")
 	}
 	return nil
 }
@@ -321,8 +338,11 @@ func (r *runner) identityKeysCommand(ctx context.Context, args []string) error {
 	flags := newFlags("identity keys rotate")
 	options.flags(flags, true)
 	path := flags.String("keys", "", "public replacement-key JSON file")
-	if parseFlags(flags, "identity", args) != nil || *path == "" {
-		return identityInputFailure()
+	if parseFlags(flags, "identity", args) != nil {
+		return identityFlagFailure(flags)
+	}
+	if *path == "" {
+		return identityInputProblem("oe identity keys rotate requires --keys PATH.")
 	}
 	if err := r.identityOperationEnvironment(identity.KeysReplaceAction, ""); err != nil {
 		return err
