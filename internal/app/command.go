@@ -53,6 +53,7 @@ var humanShort = map[string]string{
 	"project usage":                         "Show a project's usage.",
 	"project connection":                    "Print a project's connection URL.",
 	"project upgrade":                       "Quote or buy a paid plan for a project.",
+	"project reset-sandbox":                 "Reset Sandbox to an unused state without affecting Production.",
 	"config":                                "Sync local config with the console.",
 	"config push":                           "Apply the local policy to the console.",
 	"config pull":                           "Write the console policy to the local config.",

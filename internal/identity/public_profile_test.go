@@ -14,16 +14,17 @@ const configuredWire = `{"mode":"custom-token","algorithms":["ES256"],"issuer":"
 const deviceInstalledWire = `{"mode":"device-owned","algorithms":["EdDSA"],"issuer":"","audience":""}`
 const clerkWire = `{"mode":"provider-bound","provider":"clerk","algorithms":["RS256"],"issuer":"https://accounts.vendor.com","subjectClaim":"sub","authorizedParties":["https://app.example","http://localhost:3000"],"allowMissingAuthorizedParty":false}`
 const firebaseWire = `{"mode":"provider-bound","provider":"firebase","algorithms":["RS256"],"issuer":"https://securetoken.google.com/sample-project","audience":"sample-project","subjectClaim":"sub"}`
+const supabaseWire = `{"mode":"provider-bound","provider":"supabase","algorithms":["ES256","RS256"],"issuer":"https://abcdefghijklmno.supabase.co/auth/v1","audience":"authenticated","subjectClaim":"sub"}`
 
 func TestProfilesSeparateInstalledAndWriteContracts(t *testing.T) {
-	for _, wire := range []string{configuredWire, deviceInstalledWire, clerkWire, firebaseWire} {
+	for _, wire := range []string{configuredWire, deviceInstalledWire, clerkWire, firebaseWire, supabaseWire} {
 		v := mustDecode[InstalledProfile](t, wire)
 		if !v.Equal(roundTrip(t, v)) {
 			t.Fatal("installed profile changed")
 		}
 		assertRecursiveClosure(t, []byte(wire), func(data []byte) error { var v InstalledProfile; return json.Unmarshal(data, &v) })
 	}
-	for _, wire := range []string{configuredWire, `{"mode":"device-owned"}`, clerkWire, firebaseWire} {
+	for _, wire := range []string{configuredWire, `{"mode":"device-owned"}`, clerkWire, firebaseWire, supabaseWire} {
 		v := mustDecode[SelectionTarget](t, wire)
 		if !v.Equal(roundTrip(t, v)) {
 			t.Fatal("target changed")

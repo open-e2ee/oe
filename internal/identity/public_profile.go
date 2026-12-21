@@ -186,7 +186,7 @@ func (v ReplacementKeys) Validate() error { return validateKeys(v, true, 32) }
 // ValidateMigrationKeys retains the separate migration write limit.
 func ValidateMigrationKeys(v []SigningPublicKey) error { return validateKeys(v, false, 16) }
 func (v InstalledProfile) validateNative() error {
-	if v.Mode != "provider-bound" || v.Provider == nil || !algorithm(v, "RS256") || v.Issuer == nil || v.SubjectClaim == nil || !textLiteral(*v.SubjectClaim, "sub") || v.Keys != nil {
+	if v.Mode != "provider-bound" || v.Provider == nil || v.Issuer == nil || v.SubjectClaim == nil || !textLiteral(*v.SubjectClaim, "sub") || v.Keys != nil {
 		return ErrIdentityValue
 	}
 	nativeText := func(t ContractText) bool { return textBound(t, 1, 512) && !containsNUL(t) }
@@ -194,12 +194,16 @@ func (v InstalledProfile) validateNative() error {
 		return ErrIdentityValue
 	}
 	switch *v.Provider {
+	case "supabase":
+		if v.Algorithms == nil || !slices.Equal(*v.Algorithms, []string{"ES256", "RS256"}) || v.Audience == nil || !textLiteral(*v.Audience, "authenticated") || v.AuthorizedParties != nil || v.AllowMissingAuthorizedParty != nil || !supabaseIssuer(*v.Issuer) {
+			return ErrIdentityValue
+		}
 	case "firebase":
-		if v.Audience == nil || !nativeText(*v.Audience) || !asciiText(*v.Audience, `^[a-z][a-z0-9-]{4,28}[a-z0-9]$`) || v.AuthorizedParties != nil || v.AllowMissingAuthorizedParty != nil || !textLiteral(*v.Issuer, "https://securetoken.google.com/"+v.Audience.webString()) {
+		if !algorithm(v, "RS256") || v.Audience == nil || !nativeText(*v.Audience) || !asciiText(*v.Audience, `^[a-z][a-z0-9-]{4,28}[a-z0-9]$`) || v.AuthorizedParties != nil || v.AllowMissingAuthorizedParty != nil || !textLiteral(*v.Issuer, "https://securetoken.google.com/"+v.Audience.webString()) {
 			return ErrIdentityValue
 		}
 	case "clerk":
-		if !nativeOrigin(*v.Issuer, true) || v.Audience != nil && !nativeText(*v.Audience) || v.AuthorizedParties == nil || len(*v.AuthorizedParties) < 1 || len(*v.AuthorizedParties) > 16 {
+		if !algorithm(v, "RS256") || !nativeOrigin(*v.Issuer, true) || v.Audience != nil && !nativeText(*v.Audience) || v.AuthorizedParties == nil || len(*v.AuthorizedParties) < 1 || len(*v.AuthorizedParties) > 16 {
 			return ErrIdentityValue
 		}
 		seen := map[string]bool{}
@@ -227,6 +231,23 @@ func externalHTTPS(value ContractText) bool {
 	parsed, err := whatwg.Parse(value.webString())
 	return err == nil && parsed.Scheme() == "https" && parsed.Username() == "" && parsed.Password() == "" && parsed.Hash() == ""
 }
+func supabaseIssuer(value ContractText) bool {
+	original, scalar := value.ScalarString()
+	if !scalar {
+		return false
+	}
+	parsed, err := whatwg.Parse(value.webString())
+	if err != nil || parsed.Pathname() != "/auth/v1" || parsed.Search() != "" || parsed.Hash() != "" {
+		return false
+	}
+	originText := parsed.Scheme() + "://" + parsed.Host()
+	if original != originText+"/auth/v1" {
+		return false
+	}
+	originValue, err := Text(originText)
+	return err == nil && nativeOrigin(originValue, true)
+}
+
 func nativeOrigin(value ContractText, publicOnly bool) bool {
 	original, scalar := value.ScalarString()
 	if !scalar {
