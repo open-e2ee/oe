@@ -6,11 +6,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/open-e2ee/oe/internal/control"
 	"github.com/open-e2ee/oe/internal/envvar"
 )
+
+var validSandboxResetOperationID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,96}$`)
 
 func (r *runner) projectResetSandbox(ctx context.Context, args []string) error {
 	flags := newFlags("project reset-sandbox")
@@ -36,6 +39,10 @@ func (r *runner) projectResetSandbox(ctx context.Context, args []string) error {
 		}
 		slug = value.Project
 	}
+	operationID, err := sandboxResetOperationID(r.getenv)
+	if err != nil {
+		return usageError("project", err.Error())
+	}
 	access, err := r.access(ctx, "project:write", false)
 	if err != nil {
 		return err
@@ -44,15 +51,23 @@ func (r *runner) projectResetSandbox(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if project.Slug != slug {
+		return &problem{
+			code:    "PROJECT_MISMATCH",
+			exit:    exitFailure,
+			message: fmt.Sprintf("control API returned project %q when %q was requested; refusing to reset Sandbox", project.Slug, slug),
+			data:    map[string]any{"requestedProject": slug, "returnedProject": project.Slug},
+		}
+	}
 	environment := environmentOf(project, "sandbox")
 	if environment == nil || environment.SignalProtocolRelayURL == "" {
-		return r.environmentNotActive(project.Slug, project.Writer, "sandbox")
+		return r.environmentNotActive(slug, project.Writer, "sandbox")
 	}
 	if *dryRun {
-		text := fmt.Sprintf("Dry run: would reset Sandbox for %s, permanently delete Sandbox accounts and queued messages, rotate its Sandbox connection URL, and leave Production untouched.", project.Slug)
+		text := fmt.Sprintf("Dry run: would reset Sandbox for %s, permanently delete Sandbox accounts and queued messages, rotate its Sandbox connection URL, and leave Production untouched.", slug)
 		return r.out.Success("project reset-sandbox", text, map[string]any{
 			"dryRun":      true,
-			"project":     project.Slug,
+			"project":     slug,
 			"environment": "sandbox",
 		})
 	}
@@ -61,38 +76,39 @@ func (r *runner) projectResetSandbox(ctx context.Context, args []string) error {
 			return &problem{
 				code:    "CONFIRMATION_REQUIRED",
 				exit:    exitPersonAction,
-				next:    "oe project reset-sandbox " + project.Slug + " --yes",
+				next:    "oe project reset-sandbox " + slug + " --yes",
 				message: "Resetting Sandbox permanently deletes all Sandbox accounts, devices, and queued messages and rotates the Sandbox connection URL. Re-run with --yes to confirm.",
-				data:    map[string]any{"project": project.Slug, "environment": "sandbox"},
+				data:    map[string]any{"project": slug, "environment": "sandbox"},
 			}
 		}
-		fmt.Fprintf(r.errOut, "Reset Sandbox for %s? This permanently deletes Sandbox accounts, devices, and messages and rotates the Sandbox connection URL. Production stays untouched. [y/N]: ", project.Slug)
+		fmt.Fprintf(r.errOut, "Reset Sandbox for %s? This permanently deletes Sandbox accounts, devices, and messages and rotates the Sandbox connection URL. Production stays untouched. [y/N]: ", slug)
 		line, readErr := bufio.NewReader(r.in).ReadString('\n')
 		if readErr != nil || !strings.EqualFold(strings.TrimSpace(line), "y") && !strings.EqualFold(strings.TrimSpace(line), "yes") {
 			return &problem{
 				code:    "CANCELED",
 				exit:    exitPersonAction,
-				next:    "oe project reset-sandbox " + project.Slug + " --yes",
+				next:    "oe project reset-sandbox " + slug + " --yes",
 				message: "Sandbox reset canceled.",
 			}
 		}
 	}
-	operationID := sandboxResetOperationID(r.getenv)
 	result, err := r.api.ResetSandbox(ctx, control.CredentialRequest{
 		AccessToken: access.AccessToken,
 		OperationID: operationID,
-	}, project.Slug, control.SandboxResetRequest{
+	}, slug, control.SandboxResetRequest{
 		Confirmed:   true,
 		OperationID: operationID,
 	})
 	if err != nil {
-		return err
+		return sandboxResetRetryProblem(err, slug, operationID)
 	}
+	linkCommand := "oe link " + result.ProjectSlug
 	text := fmt.Sprintf(
-		"Reset Sandbox for %s.\nNew Sandbox connection: %s\nNew Relay scope ID: %s\nRun `oe link` to refresh your local .env.local file, then select your new Sandbox identity source.",
+		"Reset Sandbox for %s.\nNew Sandbox connection: %s\nNew Relay scope ID: %s\nRun `%s` to refresh your local .env.local file, then select your new Sandbox identity source.",
 		result.ProjectSlug,
 		result.ConnectionURL,
 		result.SignalProtocolRelayScopeID,
+		linkCommand,
 	)
 	return r.out.Success("project reset-sandbox", text, map[string]any{
 		"project":                    result.ProjectSlug,
@@ -102,15 +118,41 @@ func (r *runner) projectResetSandbox(ctx context.Context, args []string) error {
 		"previousPublishableKey":     result.PreviousPublishableKey,
 		"previousSignalRelayScopeId": result.PreviousSignalRelayScopeID,
 		"connectionUrl":              result.ConnectionURL,
-		"next":                       "oe link",
+		"next":                       linkCommand,
 	})
 }
 
-func sandboxResetOperationID(getenv func(string) string) string {
+func sandboxResetOperationID(getenv func(string) string) (string, error) {
 	if supplied := strings.TrimSpace(getenv(envvar.OperationID.Current)); supplied != "" {
-		return supplied
+		if !validSandboxResetOperationID.MatchString(supplied) {
+			return "", fmt.Errorf("%s must be 8 to 96 ASCII letters, digits, hyphens, or underscores", envvar.OperationID.Current)
+		}
+		return supplied, nil
 	}
 	var bytes [16]byte
 	_, _ = rand.Read(bytes[:])
-	return "oe_sbx_reset_" + hex.EncodeToString(bytes[:])
+	return "oe_sbx_reset_" + hex.EncodeToString(bytes[:]), nil
+}
+
+func sandboxResetRetryProblem(err error, slug, operationID string) error {
+	classified := classify(err, "oe project reset-sandbox "+slug+" --yes", "sandbox")
+	if classified.exit != exitTemporary {
+		return err
+	}
+	retryCommand := fmt.Sprintf("%s=%s oe project reset-sandbox %s --yes", envvar.OperationID.Current, operationID, slug)
+	data := map[string]any{
+		"project":     slug,
+		"environment": "sandbox",
+		"operationId": operationID,
+	}
+	for key, value := range classified.data {
+		data[key] = value
+	}
+	return &problem{
+		code:    classified.code,
+		exit:    classified.exit,
+		next:    retryCommand,
+		message: fmt.Sprintf("%s Reuse operation ID %s to retry safely without resetting Sandbox twice.", classified.message, operationID),
+		data:    data,
+	}
 }

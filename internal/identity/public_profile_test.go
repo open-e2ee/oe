@@ -71,7 +71,19 @@ func TestPublicProfilePresenceAndDefensiveCopy(t *testing.T) {
 	if absent.Equal(reverse) {
 		t.Fatal("party order ignored")
 	}
-	for _, wire := range []string{strings.Replace(clerkWire, `"allowMissingAuthorizedParty":false`, `"allowMissingAuthorizedParty":true`, 1), strings.Replace(clerkWire, `"allowMissingAuthorizedParty":false`, `"allowMissingAuthorizedParty":null`, 1), strings.Replace(firebaseWire, "sample-project\",\"subjectClaim", "other-project\",\"subjectClaim", 1), strings.Replace(clerkWire, "accounts.vendor.com", "accounts.internal", 1), strings.Replace(clerkWire, "http://localhost:3000", "http://127.0.0.1:3000", 1)} {
+	for _, wire := range []string{
+		strings.Replace(clerkWire, `"allowMissingAuthorizedParty":false`, `"allowMissingAuthorizedParty":true`, 1),
+		strings.Replace(clerkWire, `"allowMissingAuthorizedParty":false`, `"allowMissingAuthorizedParty":null`, 1),
+		strings.Replace(firebaseWire, "sample-project\",\"subjectClaim", "other-project\",\"subjectClaim", 1),
+		strings.Replace(clerkWire, "accounts.vendor.com", "accounts.internal", 1),
+		strings.Replace(clerkWire, "http://localhost:3000", "http://127.0.0.1:3000", 1),
+		strings.Replace(supabaseWire, "https://abcdefghijklmno.supabase.co/auth/v1", "http://abcdefghijklmno.supabase.co/auth/v1", 1),
+		strings.Replace(supabaseWire, "https://abcdefghijklmno.supabase.co/auth/v1", "https://abcdefghijklmno.supabase.co", 1),
+		strings.Replace(supabaseWire, "https://abcdefghijklmno.supabase.co/auth/v1", "https://127.0.0.1/auth/v1", 1),
+		strings.Replace(supabaseWire, `"algorithms":["ES256","RS256"]`, `"algorithms":["HS256"]`, 1),
+		strings.Replace(supabaseWire, `"algorithms":["ES256","RS256"]`, `"algorithms":["ES256"]`, 1),
+		strings.Replace(supabaseWire, `"audience":"authenticated"`, `"audience":"anon"`, 1),
+	} {
 		rejectJSON[InstalledProfile](t, []byte(wire))
 	}
 }
