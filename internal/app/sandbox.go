@@ -39,7 +39,7 @@ func (r *runner) projectResetSandbox(ctx context.Context, args []string) error {
 		}
 		slug = value.Project
 	}
-	operationID, err := sandboxResetOperationID(r.getenv)
+	operationID, suppliedOperationID, err := sandboxResetOperationID(r.getenv)
 	if err != nil {
 		return usageError("project", err.Error())
 	}
@@ -60,7 +60,10 @@ func (r *runner) projectResetSandbox(ctx context.Context, args []string) error {
 		}
 	}
 	environment := environmentOf(project, "sandbox")
-	if environment == nil || environment.SignalProtocolRelayURL == "" {
+	// An interrupted reset can temporarily omit Sandbox after Relay clears the
+	// old directory binding; allow confirmed retries carrying an explicit
+	// operation ID to reach the reset endpoint directly.
+	if (environment == nil || environment.SignalProtocolRelayURL == "") && !(suppliedOperationID && *yes && !*dryRun) {
 		return r.environmentNotActive(slug, project.Writer, "sandbox")
 	}
 	if *dryRun {
@@ -122,16 +125,16 @@ func (r *runner) projectResetSandbox(ctx context.Context, args []string) error {
 	})
 }
 
-func sandboxResetOperationID(getenv func(string) string) (string, error) {
+func sandboxResetOperationID(getenv func(string) string) (string, bool, error) {
 	if supplied := strings.TrimSpace(getenv(envvar.OperationID.Current)); supplied != "" {
 		if !validSandboxResetOperationID.MatchString(supplied) {
-			return "", fmt.Errorf("%s must be 8 to 96 ASCII letters, digits, hyphens, or underscores", envvar.OperationID.Current)
+			return "", false, fmt.Errorf("%s must be 8 to 96 ASCII letters, digits, hyphens, or underscores", envvar.OperationID.Current)
 		}
-		return supplied, nil
+		return supplied, true, nil
 	}
 	var bytes [16]byte
 	_, _ = rand.Read(bytes[:])
-	return "oe_sbx_reset_" + hex.EncodeToString(bytes[:]), nil
+	return "oe_sbx_reset_" + hex.EncodeToString(bytes[:]), false, nil
 }
 
 func sandboxResetRetryProblem(err error, slug, operationID string) error {

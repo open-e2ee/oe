@@ -15,6 +15,7 @@ import (
 func TestProjectResetSandboxCommand(t *testing.T) {
 	calls := 0
 	returnSlug := "camzora"
+	omitSandboxOnRead := false
 	resetStatus := http.StatusOK
 	truncateResponse := false
 	var lastHeaderOpID, lastBodyOpID string
@@ -22,7 +23,11 @@ func TestProjectResetSandboxCommand(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/cli/v1/projects/camzora":
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"slug":"` + returnSlug + `","writer":"config","sandbox":{"relayUrl":"` + sandboxSignalProtocolRelayURL + `","revision":"1"}}`))
+			if omitSandboxOnRead {
+				_, _ = w.Write([]byte(`{"slug":"` + returnSlug + `","writer":"config"}`))
+			} else {
+				_, _ = w.Write([]byte(`{"slug":"` + returnSlug + `","writer":"config","sandbox":{"relayUrl":"` + sandboxSignalProtocolRelayURL + `","revision":"1"}}`))
+			}
 		case "/api/cli/v1/projects/camzora/sandbox/reset":
 			calls++
 			lastHeaderOpID = r.Header.Get("Idempotency-Key")
@@ -153,6 +158,17 @@ func TestProjectResetSandboxCommand(t *testing.T) {
 	}, "--json", "project", "reset-sandbox", "camzora", "--yes")
 	if exit != 0 || lastBodyOpID != retryOpID || lastHeaderOpID != retryOpID {
 		t.Fatalf("expected manual retry to reuse operation ID %q, got exit=%d header=%q body=%q stdout=%s", retryOpID, exit, lastHeaderOpID, lastBodyOpID, stdout)
+	}
+
+	// Confirmed retry with an explicit operation ID succeeds even if GET omits Sandbox after mid-reset directory removal.
+	omitSandboxOnRead = true
+	exit, stdout, _ = run(t, Dependencies{
+		API: client, Store: store, WorkingDir: dir,
+		Getenv: environment(map[string]string{envvar.OperationID.Current: retryOpID}),
+	}, "--json", "project", "reset-sandbox", "camzora", "--yes")
+	omitSandboxOnRead = false
+	if exit != 0 || !strings.Contains(stdout, "pk_sandbox_new") {
+		t.Fatalf("expected mid-reset retry with explicit operation ID to bypass missing sandbox read, got exit=%d stdout=%s", exit, stdout)
 	}
 
 	// Confirmed reset with --yes succeeds.
