@@ -16,6 +16,7 @@ func TestProjectResetSandboxCommand(t *testing.T) {
 	calls := 0
 	returnSlug := "camzora"
 	resetStatus := http.StatusOK
+	truncateResponse := false
 	var lastHeaderOpID, lastBodyOpID string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -35,6 +36,11 @@ func TestProjectResetSandboxCommand(t *testing.T) {
 			if resetStatus != http.StatusOK {
 				w.WriteHeader(resetStatus)
 				_, _ = w.Write([]byte(`{"error":"temporary upstream error","code":"TEMPORARY_UNAVAILABLE"}`))
+				return
+			}
+			if truncateResponse {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"projectSlug":"camzora","publishableKey":`))
 				return
 			}
 			w.WriteHeader(http.StatusOK)
@@ -132,6 +138,22 @@ func TestProjectResetSandboxCommand(t *testing.T) {
 		t.Fatalf("expected temporary failure to preserve operation ID in retry instructions, got exit=%d stdout=%s", exit, stdout)
 	}
 	resetStatus = http.StatusOK
+
+	// Truncated HTTP 200 response preserves the generated operation ID so a manual retry does not double-reset.
+	truncateResponse = true
+	exit, stdout, _ = run(t, Dependencies{API: client, Store: store, WorkingDir: dir}, "--json", "project", "reset-sandbox", "camzora", "--yes")
+	if exit != exitFailure || lastBodyOpID == "" || !strings.Contains(stdout, "OPEN_E2EE_OPERATION_ID="+lastBodyOpID+" oe project reset-sandbox camzora --yes") || !strings.Contains(stdout, `"operationId":"`+lastBodyOpID+`"`) {
+		t.Fatalf("expected truncated 200 response to preserve generated operation ID %q, got exit=%d stdout=%s", lastBodyOpID, exit, stdout)
+	}
+	truncateResponse = false
+	retryOpID := lastBodyOpID
+	exit, stdout, _ = run(t, Dependencies{
+		API: client, Store: store, WorkingDir: dir,
+		Getenv: environment(map[string]string{envvar.OperationID.Current: retryOpID}),
+	}, "--json", "project", "reset-sandbox", "camzora", "--yes")
+	if exit != 0 || lastBodyOpID != retryOpID || lastHeaderOpID != retryOpID {
+		t.Fatalf("expected manual retry to reuse operation ID %q, got exit=%d header=%q body=%q stdout=%s", retryOpID, exit, lastHeaderOpID, lastBodyOpID, stdout)
+	}
 
 	// Confirmed reset with --yes succeeds.
 	callsBefore := calls

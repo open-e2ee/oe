@@ -136,7 +136,7 @@ func sandboxResetOperationID(getenv func(string) string) (string, error) {
 
 func sandboxResetRetryProblem(err error, slug, operationID string) error {
 	classified := classify(err, "oe project reset-sandbox "+slug+" --yes", "sandbox")
-	if classified.exit != exitTemporary {
+	if classified.exit != exitTemporary && classified.code != "COMMAND_FAILED" {
 		return err
 	}
 	retryCommand := fmt.Sprintf("%s=%s oe project reset-sandbox %s --yes", envvar.OperationID.Current, operationID, slug)
