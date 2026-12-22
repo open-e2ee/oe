@@ -496,6 +496,7 @@ func storeCredential(t *testing.T, store credential.Store, scopes ...string) {
 
 type fakeAPI struct {
 	projectCapacity        func(context.Context, control.CredentialRequest, string, string) (control.ProjectCapacity, error)
+	resetSandbox           func(context.Context, control.CredentialRequest, string, control.SandboxResetRequest) (control.SandboxResetResult, error)
 	checkIdentity          func(context.Context, control.CredentialRequest, string, string, identity.Draft) (identity.Check, error)
 	startAuthorization     func(context.Context, control.AuthorizationRequest) (control.Authorization, error)
 	pollAuthorization      func(context.Context, control.Authorization) (control.Token, error)
@@ -585,6 +586,12 @@ func (f *fakeAPI) ProjectCapacity(ctx context.Context, credential control.Creden
 		return control.ProjectCapacity{}, errors.New("unexpected ProjectCapacity")
 	}
 	return f.projectCapacity(ctx, credential, project, environment)
+}
+func (f *fakeAPI) ResetSandbox(ctx context.Context, credential control.CredentialRequest, project string, request control.SandboxResetRequest) (control.SandboxResetResult, error) {
+	if f.resetSandbox == nil {
+		return control.SandboxResetResult{}, errors.New("unexpected ResetSandbox")
+	}
+	return f.resetSandbox(ctx, credential, project, request)
 }
 func (f *fakeAPI) ProjectUsage(ctx context.Context, credential control.CredentialRequest, project, environment string) (control.Usage, error) {
 	if f.projectUsage == nil {

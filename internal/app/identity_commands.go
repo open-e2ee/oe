@@ -203,6 +203,8 @@ func identityNativeAvailable(target *identity.SelectionTarget, preview identity.
 		return preview.NativeCapabilities.Clerk != "closed"
 	case "firebase":
 		return preview.NativeCapabilities.Firebase != "closed"
+	case "supabase":
+		return preview.NativeCapabilities.Supabase != "" && preview.NativeCapabilities.Supabase != "closed"
 	}
 	return false
 }

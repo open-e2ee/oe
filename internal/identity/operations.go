@@ -130,11 +130,12 @@ func (v KeysResult) Validate() error {
 type NativeCapabilities struct {
 	Clerk    string `json:"clerk"`
 	Firebase string `json:"firebase"`
+	Supabase string `json:"supabase,omitempty"`
 }
 
 func (v NativeCapabilities) Validate() error {
 	states := []string{"closed", "owned_acceptance", "available"}
-	if !slices.Contains(states, v.Clerk) || !slices.Contains(states, v.Firebase) {
+	if !slices.Contains(states, v.Clerk) || !slices.Contains(states, v.Firebase) || (v.Supabase != "" && !slices.Contains(states, v.Supabase)) {
 		return ErrIdentityValue
 	}
 	return nil

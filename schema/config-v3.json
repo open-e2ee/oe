@@ -277,6 +277,40 @@
               "const": "sub"
             }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "provider",
+            "algorithms",
+            "issuer",
+            "audience",
+            "subjectClaim"
+          ],
+          "properties": {
+            "mode": {
+              "const": "provider-bound"
+            },
+            "provider": {
+              "const": "supabase"
+            },
+            "algorithms": {
+              "const": ["ES256", "RS256"]
+            },
+            "issuer": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "audience": {
+              "const": "authenticated"
+            },
+            "subjectClaim": {
+              "const": "sub"
+            }
+          }
         }
       ]
     }

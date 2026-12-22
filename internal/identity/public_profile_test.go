@@ -14,16 +14,17 @@ const configuredWire = `{"mode":"custom-token","algorithms":["ES256"],"issuer":"
 const deviceInstalledWire = `{"mode":"device-owned","algorithms":["EdDSA"],"issuer":"","audience":""}`
 const clerkWire = `{"mode":"provider-bound","provider":"clerk","algorithms":["RS256"],"issuer":"https://accounts.vendor.com","subjectClaim":"sub","authorizedParties":["https://app.example","http://localhost:3000"],"allowMissingAuthorizedParty":false}`
 const firebaseWire = `{"mode":"provider-bound","provider":"firebase","algorithms":["RS256"],"issuer":"https://securetoken.google.com/sample-project","audience":"sample-project","subjectClaim":"sub"}`
+const supabaseWire = `{"mode":"provider-bound","provider":"supabase","algorithms":["ES256","RS256"],"issuer":"https://abcdefghijklmno.supabase.co/auth/v1","audience":"authenticated","subjectClaim":"sub"}`
 
 func TestProfilesSeparateInstalledAndWriteContracts(t *testing.T) {
-	for _, wire := range []string{configuredWire, deviceInstalledWire, clerkWire, firebaseWire} {
+	for _, wire := range []string{configuredWire, deviceInstalledWire, clerkWire, firebaseWire, supabaseWire} {
 		v := mustDecode[InstalledProfile](t, wire)
 		if !v.Equal(roundTrip(t, v)) {
 			t.Fatal("installed profile changed")
 		}
 		assertRecursiveClosure(t, []byte(wire), func(data []byte) error { var v InstalledProfile; return json.Unmarshal(data, &v) })
 	}
-	for _, wire := range []string{configuredWire, `{"mode":"device-owned"}`, clerkWire, firebaseWire} {
+	for _, wire := range []string{configuredWire, `{"mode":"device-owned"}`, clerkWire, firebaseWire, supabaseWire} {
 		v := mustDecode[SelectionTarget](t, wire)
 		if !v.Equal(roundTrip(t, v)) {
 			t.Fatal("target changed")
@@ -70,7 +71,19 @@ func TestPublicProfilePresenceAndDefensiveCopy(t *testing.T) {
 	if absent.Equal(reverse) {
 		t.Fatal("party order ignored")
 	}
-	for _, wire := range []string{strings.Replace(clerkWire, `"allowMissingAuthorizedParty":false`, `"allowMissingAuthorizedParty":true`, 1), strings.Replace(clerkWire, `"allowMissingAuthorizedParty":false`, `"allowMissingAuthorizedParty":null`, 1), strings.Replace(firebaseWire, "sample-project\",\"subjectClaim", "other-project\",\"subjectClaim", 1), strings.Replace(clerkWire, "accounts.vendor.com", "accounts.internal", 1), strings.Replace(clerkWire, "http://localhost:3000", "http://127.0.0.1:3000", 1)} {
+	for _, wire := range []string{
+		strings.Replace(clerkWire, `"allowMissingAuthorizedParty":false`, `"allowMissingAuthorizedParty":true`, 1),
+		strings.Replace(clerkWire, `"allowMissingAuthorizedParty":false`, `"allowMissingAuthorizedParty":null`, 1),
+		strings.Replace(firebaseWire, "sample-project\",\"subjectClaim", "other-project\",\"subjectClaim", 1),
+		strings.Replace(clerkWire, "accounts.vendor.com", "accounts.internal", 1),
+		strings.Replace(clerkWire, "http://localhost:3000", "http://127.0.0.1:3000", 1),
+		strings.Replace(supabaseWire, "https://abcdefghijklmno.supabase.co/auth/v1", "http://abcdefghijklmno.supabase.co/auth/v1", 1),
+		strings.Replace(supabaseWire, "https://abcdefghijklmno.supabase.co/auth/v1", "https://abcdefghijklmno.supabase.co", 1),
+		strings.Replace(supabaseWire, "https://abcdefghijklmno.supabase.co/auth/v1", "https://127.0.0.1/auth/v1", 1),
+		strings.Replace(supabaseWire, `"algorithms":["ES256","RS256"]`, `"algorithms":["HS256"]`, 1),
+		strings.Replace(supabaseWire, `"algorithms":["ES256","RS256"]`, `"algorithms":["ES256"]`, 1),
+		strings.Replace(supabaseWire, `"audience":"authenticated"`, `"audience":"anon"`, 1),
+	} {
 		rejectJSON[InstalledProfile](t, []byte(wire))
 	}
 }

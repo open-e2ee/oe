@@ -161,9 +161,23 @@ export interface FirebaseIdentity {
   allowMissingAuthorizedParty?: never;
 }
 
+/** The native Supabase Auth policy uses the project's asymmetric JWKS endpoint. */
+export interface SupabaseIdentity {
+  mode: "provider-bound";
+  provider: "supabase";
+  algorithms: ["ES256", "RS256"];
+  issuer: string;
+  audience: "authenticated";
+  subjectClaim: "sub";
+  keys?: never;
+  authorizedParties?: never;
+  allowMissingAuthorizedParty?: never;
+}
+
 /** A complete desired policy for one environment. */
 export type Identity =
   | { mode: "device-owned" }
   | ConfiguredIdentity
   | ClerkIdentity
-  | FirebaseIdentity;
+  | FirebaseIdentity
+  | SupabaseIdentity;

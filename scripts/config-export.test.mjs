@@ -195,6 +195,14 @@ const supportedIdentities = [
   },
   {
     mode: "provider-bound",
+    provider: "supabase",
+    algorithms: ["ES256", "RS256"],
+    issuer: "https://my-project.supabase.co/auth/v1",
+    audience: "authenticated",
+    subjectClaim: "sub",
+  },
+  {
+    mode: "provider-bound",
     algorithms: ["ES256"],
     issuer: "https://members.example",
     audience: "members",
@@ -257,11 +265,13 @@ test("packed public identity types qualify every supported variant before invali
         authorizedParties: ["https://chat.example"],
       },
       { ...supportedIdentities[3], algorithms: ["ES256"] },
+      { ...supportedIdentities[4], algorithms: ["HS256"] },
+      { ...supportedIdentities[4], audience: "anon" },
       {
-        ...supportedIdentities[4],
+        ...supportedIdentities[5],
         authorizedParties: ["https://chat.example"],
       },
-      { ...supportedIdentities[4], allowMissingAuthorizedParty: false },
+      { ...supportedIdentities[5], allowMissingAuthorizedParty: false },
     ];
     for (const [index, identity] of invalid.entries()) {
       await writeFile(

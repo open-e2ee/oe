@@ -16,7 +16,7 @@ import (
 
 func (r *runner) project(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return usageError("project", "name a project command: list, show, usage, capacity, connection, or upgrade")
+		return usageError("project", "name a project command: list, show, usage, capacity, connection, upgrade, or reset-sandbox")
 	}
 	switch args[0] {
 	case "list":
@@ -83,6 +83,8 @@ func (r *runner) project(ctx context.Context, args []string) error {
 		})
 	case "upgrade":
 		return r.projectUpgrade(ctx, args[1:])
+	case "reset-sandbox":
+		return r.projectResetSandbox(ctx, args[1:])
 	default:
 		message := fmt.Sprintf("unknown project command %q", args[0])
 		// A slug alone in the place of the command is most often a read of
