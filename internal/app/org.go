@@ -156,8 +156,9 @@ func (r *runner) orgSwitch(ctx context.Context, argument string) error {
 // credential and its session. The refresh spends the
 // old refresh token, so the one store.Set comes before the confirmation:
 // a failed confirmation still leaves a live session in the store. A WorkOS
-// demand for a new sign-in changes nothing. The switch stops when the stored
-// session is no longer the session of value.
+// demand for a new sign-in changes nothing. An uncertain refresh ends the
+// stored session. The switch stops when the stored session is no longer the
+// session of value.
 func (r *runner) switchOrganization(ctx context.Context, profile string, value credential.Credential, list control.OrganizationList, target control.Organization) (credential.Credential, control.Session, error) {
 	login := commandLine([]string{"auth", "login", "--organization", organizationArgument(list, target)})
 	if value.RefreshToken == "" {
@@ -168,6 +169,9 @@ func (r *runner) switchOrganization(ctx context.Context, profile string, value c
 	}
 	switched, err := r.sessions.Rotate(ctx, profile, value, func(current credential.Credential) (credential.Credential, error) {
 		token, err := r.api.RefreshAuthorization(ctx, current.RefreshToken, target.ID)
+		if errors.Is(err, control.ErrRefreshUncertain) {
+			return credential.Credential{}, fmt.Errorf("%w: %w", credential.ErrSessionEnded, err)
+		}
 		return credential.Credential{
 			AccessToken: token.AccessToken, ExpiresAt: token.ExpiresAt, RefreshToken: token.RefreshToken,
 			Generation: credential.NewGeneration(),

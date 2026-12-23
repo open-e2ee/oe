@@ -496,7 +496,7 @@ func (r *runner) refreshSession(ctx context.Context, profile string, value crede
 		}
 		var token control.Token
 		token, refreshErr = r.api.RefreshAuthorization(ctx, current.RefreshToken, "")
-		if errors.Is(refreshErr, control.ErrSessionExpired) {
+		if errors.Is(refreshErr, control.ErrSessionExpired) || errors.Is(refreshErr, control.ErrRefreshUncertain) {
 			return credential.Credential{}, fmt.Errorf("%w: %w", credential.ErrSessionEnded, refreshErr)
 		}
 		return credential.Credential{

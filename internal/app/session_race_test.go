@@ -488,8 +488,7 @@ func (s fileStore) Set(_ string, value credential.Credential) error {
 
 func (s fileStore) Delete(string) error { return os.Remove(string(s)) }
 
-// A session that needs no refresh, and a token from the environment, use no
-// file. The store and the network see one read and one request.
+// A current session and a token from the environment need no session files.
 func TestValidSessionWritesNothing(t *testing.T) {
 	for name, env := range map[string]map[string]string{
 		"stored": nil, "environment": {"OPEN_E2EE_ACCESS_TOKEN": "ci-token"},

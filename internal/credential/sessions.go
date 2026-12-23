@@ -47,7 +47,7 @@ const (
 // them. A caller that needs both takes the refresh lock first. A read of a
 // session takes no lock and uses no file.
 //
-// The lock files and logout mark hold no credentials. A pending refresh
+// The lock files and removal mark hold no credentials. A pending refresh
 // stores only a fingerprint until the command saves the replacement. The
 // names of these files are a hash of the profile.
 type Sessions struct {
@@ -149,6 +149,9 @@ func (s *Sessions) Rotate(ctx context.Context, profile string, held Credential, 
 		return Credential{}, errors.Join(exchangeErr, err)
 	}
 	discard := func(reason error) error {
+		if err := markRemoval(profile); err != nil {
+			return errors.Join(reason, err)
+		}
 		if err := DeleteSession(s.store, profile); err != nil {
 			return errors.Join(reason, err)
 		}
@@ -182,7 +185,7 @@ func (s *Sessions) Rotate(ctx context.Context, profile string, held Credential, 
 
 // Login is the state of a profile when a login started.
 type Login struct {
-	logout  string
+	removal string
 	session Credential
 }
 
@@ -194,7 +197,7 @@ func (s *Sessions) BeginLogin(ctx context.Context, profile string) (Login, error
 		return Login{}, err
 	}
 	defer release()
-	logout, err := s.lastLogout(profile)
+	removal, err := lastRemoval(profile)
 	if err != nil {
 		return Login{}, err
 	}
@@ -202,12 +205,12 @@ func (s *Sessions) BeginLogin(ctx context.Context, profile string) (Login, error
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return Login{}, err
 	}
-	return Login{logout: logout, session: session}, nil
+	return Login{removal: removal, session: session}, nil
 }
 
 // CommitLogin stores value as a new session. It returns ErrSessionChanged
-// after a logout, another login or a switch since BeginLogin. A refresh or the
-// end of the session of BeginLogin is no such change. A value with no
+// after a removal, another login or a switch since BeginLogin. A successful
+// refresh of the same session is safe. A value with no
 // protection bypass keeps the stored one.
 func (s *Sessions) CommitLogin(ctx context.Context, profile string, login Login, value Credential) (Credential, error) {
 	release, err := s.lock(context.WithoutCancel(ctx), profile, "write")
@@ -215,11 +218,11 @@ func (s *Sessions) CommitLogin(ctx context.Context, profile string, login Login,
 		return Credential{}, err
 	}
 	defer release()
-	logout, err := s.lastLogout(profile)
+	removal, err := lastRemoval(profile)
 	if err != nil {
 		return Credential{}, err
 	}
-	if logout != login.logout {
+	if removal != login.removal {
 		return Credential{}, ErrSessionChanged
 	}
 	stored, err := s.store.Get(profile)
@@ -248,19 +251,27 @@ func (s *Sessions) Logout(ctx context.Context, profile string) error {
 		return err
 	}
 	defer release()
-	path, err := sessionFile(profile, "logout")
+	if err := markRemoval(profile); err != nil {
+		return err
+	}
+	return s.store.Delete(profile)
+}
+
+// An empty store can hide a newer login that expired or signed out while
+// another login was waiting for approval. Record removals under the write lock.
+func markRemoval(profile string) error {
+	path, err := sessionFile(profile, "removed")
 	if err != nil {
 		return err
 	}
 	if err := os.WriteFile(path, []byte(rand.Text()), 0o600); err != nil {
 		return fmt.Errorf("%w: %w", ErrSessionLock, err)
 	}
-	return s.store.Delete(profile)
+	return nil
 }
 
-// lastLogout identifies the last logout of profile. It is empty before the first.
-func (s *Sessions) lastLogout(profile string) (string, error) {
-	path, err := sessionFile(profile, "logout")
+func lastRemoval(profile string) (string, error) {
+	path, err := sessionFile(profile, "removed")
 	if err != nil {
 		return "", err
 	}

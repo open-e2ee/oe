@@ -66,9 +66,12 @@ func (o upgradeOptions) command(extra ...string) string {
 // dryRunCommand quotes the plan again.
 func (o upgradeOptions) dryRunCommand() string { return o.command("--dry-run") }
 
-// retryCommand repeats the run without the quote token. A run with a token
-// quotes again, so its charge confirmation stays.
+// A private quote cannot travel in a suggested command. Its charge approval
+// cannot stand in for it, even if another project would cost the same.
 func (o upgradeOptions) retryCommand() string {
+	if o.quote != "" || o.project == "" {
+		return o.dryRunCommand()
+	}
 	var extra []string
 	if o.dryRun {
 		extra = append(extra, "--dry-run")

@@ -101,7 +101,7 @@ func TestSessionFilesArePrivateAndHoldNoCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	if files != 3 {
-		t.Errorf("the profile has %d files, want two locks and the logout mark", files)
+		t.Errorf("the profile has %d files, want two locks and the removal mark", files)
 	}
 }
 
@@ -139,6 +139,28 @@ func TestSpentRefreshCannotRunAgainAfterAStoreFailure(t *testing.T) {
 	})
 	if !errors.Is(err, ErrSessionEnded) {
 		t.Fatalf("expected a new sign-in, got %v", err)
+	}
+}
+
+func TestLateLoginCannotRestoreAReplacedAndExpiredSession(t *testing.T) {
+	sessions, _ := isolatedSessions(t, NewMemory())
+	earlier, err := sessions.BeginLogin(t.Context(), lockedProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := sessions.CommitLogin(t.Context(), lockedProfile, earlier, Credential{AccessToken: "new", RefreshToken: "new-refresh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = sessions.Rotate(t.Context(), lockedProfile, active, func(Credential) (Credential, error) {
+		return Credential{}, ErrSessionEnded
+	})
+	if !errors.Is(err, ErrSessionEnded) {
+		t.Fatal(err)
+	}
+	_, err = sessions.CommitLogin(t.Context(), lockedProfile, earlier, Credential{AccessToken: "late"})
+	if !errors.Is(err, ErrSessionChanged) {
+		t.Errorf("late login after the newer session ended: %v", err)
 	}
 }
 

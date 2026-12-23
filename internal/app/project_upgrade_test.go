@@ -207,7 +207,7 @@ func TestProjectUpgradeRetryKeepsTheQuotePrivate(t *testing.T) {
 	exit, stdout, stderr := run(t, Dependencies{API: api, Store: s.store, Getenv: environment(nil)}, "--json", "project", "upgrade", upgradeSlug, "--plan", upgradeTarget, "--quote", upgradeQuoteToken, "--confirm-charge", "53.90usd")
 	noTokenIn(t, stdout, stderr)
 	result := decodeEvent(t, []byte(stdout))
-	if exit != exitTemporary || !strings.Contains(result.Next, "--confirm-charge 53.90usd") || strings.Contains(result.Next, "--quote") {
+	if exit != exitTemporary || result.Next != "oe project upgrade "+upgradeSlug+" --plan "+upgradeTarget+" --dry-run" {
 		t.Errorf("invalid retry: exit=%d next=%q", exit, result.Next)
 	}
 	const host = "https://other.example.test"
@@ -221,7 +221,7 @@ func TestProjectUpgradeRetryKeepsTheQuotePrivate(t *testing.T) {
 	exit, stdout, stderr = run(t, Dependencies{API: api, Store: s.store, Getenv: environment(nil)}, "--control-url", host, "--agent=yes", "project", "upgrade", upgradeSlug, "--plan", upgradeTarget, "--quote", upgradeQuoteToken, "--confirm-charge", "53.90usd")
 	noTokenIn(t, stdout, stderr)
 	retry := decodeEvent(t, []byte(stdout))
-	if exit != exitTemporary || !strings.Contains(retry.Next, host) || !strings.Contains(retry.Next, "--agent=yes") || !strings.Contains(retry.Next, "--confirm-charge 53.90usd") {
+	if exit != exitTemporary || retry.Next != "oe --control-url "+host+" --agent=yes project upgrade "+upgradeSlug+" --plan "+upgradeTarget+" --dry-run" {
 		t.Errorf("retry lost its profile or caller: exit=%d next=%q", exit, retry.Next)
 	}
 }
@@ -234,7 +234,7 @@ func TestProjectUpgradeConfigRetryKeepsTheQuotePrivate(t *testing.T) {
 		exit, stdout, stderr := run(t, deps, append(args, "--confirm-charge", "53.90usd")...)
 		noTokenIn(t, stdout, stderr)
 		refusal := decodeEvent(t, []byte(stdout))
-		if exit != exitPersonAction || refusal.Code != "NODE_REQUIRED" || refusal.Next != "oe --json project upgrade --plan "+upgradeTarget+" --confirm-charge 53.90usd" {
+		if exit != exitPersonAction || refusal.Code != "NODE_REQUIRED" || refusal.Next != "oe --json project upgrade --plan "+upgradeTarget+" --dry-run" {
 			t.Errorf("unexpected configuration retry: exit=%d code=%q next=%q", exit, refusal.Code, refusal.Next)
 		}
 	}

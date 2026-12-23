@@ -418,8 +418,9 @@ command again, because it can be in another organization. `SESSION_BUSY`, exit
 see `SESSION_LOCK_FAILED`, exit 1, check that your user configuration
 directory is writable. Neither lock failure changes the stored session.
 
-If the service replaced the refresh token and `oe` could not save the new
-session, run `oe auth login` again. A private file in your user configuration
+If `oe` loses a refresh reply or cannot save the new session, run
+`oe auth login` again. The service may have already retired your previous
+token. A private file in your user configuration
 directory holds a fingerprint of the token during a refresh. After an
 interruption it prevents the next command from reusing that token. Commands
 on the same machine share this protection when they use the same configuration
@@ -646,8 +647,10 @@ fails with `CHARGE_CONFIRMATION_MISMATCH`, exit 2, and buys nothing.
 of a dry run, and needs `--confirm-charge` with the currency, such as
 `--confirm-charge 53.90usd`. `data.quote` of the dry run is that token. Keep it
 private, because it confirms the purchase. The control API compares the charge
-with the quote, and the same token always names the same purchase. After a
-purchase, `oe` waits for the plan change for at most `--timeout`, 5 minutes by
+with the quote, and the same token always names the same purchase. If a retry
+would lose that quote, `next` offers a new dry run. Check the project and
+the new price before confirming. After a purchase, `oe` waits for the plan
+change for at most `--timeout`, 5 minutes by
 default. At the end of the wait, the run fails with `PURCHASE_PENDING`, exit 6,
 and the purchase goes on.
 
