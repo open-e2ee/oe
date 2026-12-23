@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/open-e2ee/oe/internal/config"
 	"github.com/open-e2ee/oe/internal/control"
 	"github.com/open-e2ee/oe/internal/envvar"
 	"github.com/open-e2ee/oe/internal/identity"
@@ -17,7 +18,7 @@ import (
 // New work carries its transient target. Status, cancel and resume carry the
 // server operation ID instead.
 type identityExecutionInput struct {
-	Project         string
+	Config          config.Config
 	Action          identity.Action
 	OperationID     string
 	Target          *identity.SelectionTarget
@@ -27,6 +28,8 @@ type identityExecutionInput struct {
 	Consent         bool
 	Approved        *identity.CurrentContext
 	ApprovedTarget  *identity.TargetObservation
+	// Only a lifecycle status read may reuse its check from before stdin.
+	statusAddress *identityExecutionContext
 }
 
 type identityExecutionResult struct {
@@ -37,7 +40,7 @@ type identityExecutionResult struct {
 }
 
 func (v identityExecutionInput) validate() error {
-	if v.Action.Kind() == "" || !validSlug(v.Project) {
+	if v.Action.Kind() == "" || !validSlug(v.Config.Project) {
 		return errIdentityExecution
 	}
 	switch v.Action {
@@ -201,9 +204,15 @@ func (r *runner) executeIdentity(ctx context.Context, input identityExecutionInp
 	if !input.Action.Status() && !input.Consent {
 		return result, errIdentityConsent
 	}
-	address, err := r.identityContext(ctx, input.Project)
-	if err != nil {
-		return result, err
+	var address identityExecutionContext
+	if input.Action == identity.LifecycleStatusAction && input.LifecycleTarget != nil && input.statusAddress != nil {
+		address = *input.statusAddress
+	} else {
+		var err error
+		address, err = r.identityContext(ctx, input.Config, input.Action.Status() && input.LifecycleTarget == nil)
+		if err != nil {
+			return result, err
+		}
 	}
 	// Without an ID, keys-only status reads the keys-only current operation.
 	read := address.transport.Current

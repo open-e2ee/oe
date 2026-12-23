@@ -34,7 +34,7 @@ func (r *runner) identityLookupShowCommand(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	address, err := r.identityContext(ctx, configuration.Project)
+	address, err := r.identityContext(ctx, configuration, true)
 	if err != nil {
 		return err
 	}
@@ -116,7 +116,7 @@ func (r *runner) identityLookupSetCommand(ctx context.Context, verb string, enab
 	if err != nil {
 		return err
 	}
-	address, err := r.identityContext(ctx, configuration.Project)
+	address, err := r.identityContext(ctx, configuration, options.dryRun)
 	if err != nil {
 		return err
 	}

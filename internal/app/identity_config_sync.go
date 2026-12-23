@@ -40,7 +40,7 @@ func (r *runner) planIdentityPull(ctx context.Context, value config.Config, plan
 		}
 		addressed := *r
 		addressed.environment = name
-		_, current, err := addressed.readIdentityCurrent(ctx, value.Project, identity.Selection)
+		_, current, err := addressed.readIdentityCurrent(ctx, value, identity.Selection, true)
 		if err != nil {
 			return identityPublicFailure(err)
 		}
@@ -154,23 +154,23 @@ func identityEntry(retention *pushEntry, status string, operation *identityComma
 
 // section applies one environment section. When the run manages identity, a
 // section that declares identity takes the identity step.
-func (p *pusher) section(ctx context.Context, environment string, dryRun bool) *pushEntry {
+func (p *pusher) section(ctx context.Context, environment string) *pushEntry {
 	if p.identity != nil {
 		target, err := p.value.IdentityFor(environment)
 		if err != nil {
 			return (&pushEntry{Changes: []control.Change{}}).stop("failed", classify(identityInputFailure(), p.command(p.yes), environment))
 		}
 		if target != nil {
-			return p.identityEnvironment(ctx, environment, *target, dryRun)
+			return p.identityEnvironment(ctx, environment, *target)
 		}
 	}
-	return p.environment(ctx, environment, dryRun)
+	return p.environment(ctx, environment)
 }
 
 // identityEnvironment applies the retention policy and then the declared
 // identity of one environment. It writes no output; the run reports every
 // environment once.
-func (p *pusher) identityEnvironment(ctx context.Context, environment string, target identity.SelectionTarget, dryRun bool) *pushEntry {
+func (p *pusher) identityEnvironment(ctx context.Context, environment string, target identity.SelectionTarget) *pushEntry {
 	options := *p.identity
 	addressed := *p.r
 	addressed.environment = environment
@@ -180,9 +180,12 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 	}
 	inactive := environment == "production" && (p.project.Production == nil || p.project.Production.State != control.ProductionActive)
 	if inactive {
-		retention := p.environment(ctx, environment, dryRun)
+		retention := p.environment(ctx, environment)
 		entry := identityEntry(retention, "blocked", nil)
 		if retention.failure != nil {
+			if retention.Status == "applied" {
+				return entry.stop("blocked", retention.failure)
+			}
 			return entry.stop(retention.Status, retention.failure)
 		}
 		return entry.stop("blocked", identityCommandProblem("IDENTITY_ACTIVATION_REQUIRED", "Identity needs a fresh preview after the existing Production activation phase.",
@@ -190,7 +193,7 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 	}
 	identityContext, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	address, approved, err := r.readIdentityCurrent(identityContext, p.value.Project, identity.Selection)
+	address, approved, err := r.readIdentityCurrent(identityContext, p.value, identity.Selection, p.dryRun)
 	if err != nil {
 		return failed(identityEntry(nil, "blocked", nil), "failed", identityPublicFailure(err))
 	}
@@ -199,8 +202,11 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 		return failed(identityEntry(nil, "blocked", nil), "failed", err)
 	}
 	if change.kind == identity.KeysOnly {
-		keysAddress, keysCurrent, keysErr := r.readIdentityCurrent(identityContext, p.value.Project, identity.KeysOnly)
-		if keysErr != nil || !sameIdentityApprovalContext(approved, keysCurrent) {
+		keysAddress, keysCurrent, keysErr := r.readIdentityCurrent(identityContext, p.value, identity.KeysOnly, p.dryRun)
+		if keysErr != nil {
+			return failed(identityEntry(nil, "blocked", nil), "failed", identityPublicFailure(keysErr))
+		}
+		if !sameIdentityApprovalContext(approved, keysCurrent) {
 			return failed(identityEntry(nil, "blocked", nil), "failed", identityPublicFailure(errIdentityExecution))
 		}
 		address = keysAddress
@@ -223,7 +229,7 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 	if !change.unchanged {
 		status = "planned"
 	}
-	if dryRun {
+	if p.dryRun {
 		if len(plan.Changes) > 0 {
 			retention.Status = "planned"
 		}
@@ -258,11 +264,10 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 		}
 	}
 	if len(plan.Changes) > 0 {
-		deployed, err := p.apply(ctx, plan, environment)
-		if err != nil {
-			return failed(identityEntry(retention, "blocked", nil), "failed", err)
+		p.apply(ctx, plan, environment, retention)
+		if retention.failure != nil {
+			return identityEntry(retention, "blocked", nil).stop("failed", retention.failure)
 		}
-		retention.Status, retention.Revision = "applied", deployed.Revision
 	}
 	if change.unchanged {
 		entry := identityEntry(retention, "unchanged", nil)
@@ -271,8 +276,11 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 	}
 	finalContext, finalCancel := context.WithTimeout(ctx, 60*time.Second)
 	defer finalCancel()
-	freshAddress, fresh, err := r.readIdentityCurrent(finalContext, p.value.Project, change.kind)
-	if err != nil || !sameIdentityApprovalContext(approved, fresh) {
+	freshAddress, fresh, err := r.readIdentityCurrent(finalContext, p.value, change.kind, false)
+	if err != nil {
+		return failed(identityEntry(retention, "blocked", nil), "failed", identityPublicFailure(err))
+	}
+	if !sameIdentityApprovalContext(approved, fresh) {
 		return identityEntry(retention, "blocked", nil).stop("blocked", identityCommandProblem("IDENTITY_CONTEXT_CHANGED",
 			"The approved identity context changed. Retention and identity have separate outcomes.", "oe config push --dry-run --env "+environment, exitFailure))
 	}
@@ -283,7 +291,7 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 	if change.kind == identity.KeysOnly {
 		action = identity.KeysReplaceAction
 	}
-	result, err := r.executeIdentity(finalContext, identityExecutionInput{Project: p.value.Project, Action: action,
+	result, err := r.executeIdentity(finalContext, identityExecutionInput{Config: p.value, Action: action,
 		Target: change.target, Keys: change.keys, Approved: &approved, Consent: true})
 	if err != nil {
 		return failed(identityEntry(retention, "failed", nil), "failed", identityExecutionFailure(err, environment))

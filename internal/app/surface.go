@@ -82,8 +82,8 @@ var commandSurface = []commandSpec{
 		"oe identity operation resume --kind lifecycle --operation-id ID [--yes] [--env sandbox|production]",
 		"oe identity operation cancel --kind selection|keys-only --operation-id ID [--yes] [--env sandbox|production]",
 	}},
-	{"link", "Link this directory to an OpenE2EE Signal Protocol Relay project that exists and write the Relay connection of each active environment to its env file. With no config, write open-e2ee.config.ts from the server policy. Without PROJECT, rewrite only the env files.", []string{
-		"oe link [PROJECT] [--env-var NAME] [--yes] [--dry-run]",
+	{"link", "Connect this directory to an existing OpenE2EE Signal Protocol Relay project and refresh the local connection files. Without PROJECT, use the linked project or select one. Run oe link PROJECT --dry-run to review a new target. Only --confirm-target can approve a target change in a configured directory.", []string{
+		"oe link [PROJECT] [--env-var NAME] [--yes] [--confirm-target TARGET] [--dry-run]",
 	}},
 	{"project", "Show the linked OpenE2EE Signal Protocol Relay project, list the projects of the organization of the session, show usage and Sandbox account capacity, print a Relay connection URL, buy a paid plan, or reset Sandbox. upgrade --dry-run quotes the plan and buys nothing. A person buys after one prompt, or with --confirm-charge set to the quote total in major units. Under an agent or with OPEN_E2EE_ACCESS_TOKEN, upgrade never buys: it names the Console page where a person buys, and --wait waits for the plan change. reset-sandbox permanently deletes Sandbox accounts, devices, and queued messages, rotates the Sandbox connection URL, and clears Sandbox history so you can configure a new identity source without affecting Production.", []string{
 		"oe project list",
@@ -94,7 +94,7 @@ var commandSurface = []commandSpec{
 		"oe project upgrade [PROJECT] --plan PLAN [--dry-run] [--quote TOKEN] [--yes] [--confirm-charge AMOUNT] [--wait] [--timeout DURATION]",
 		"oe project reset-sandbox [PROJECT] [--yes] [--dry-run]",
 	}},
-	{"config", "Keep open-e2ee.config.ts and the console in step. push applies the environment sections: Sandbox, then Production when the file has its section. pull writes the OpenE2EE Signal Protocol Relay policy of each active environment into the file with the fewest changes. A Production change or a replaced value needs --yes or a person's answer. --dry-run changes nothing. Optional identity fields apply only to their environment. Pull --identity adds those fields explicitly. Inactive Production activates before a later identity preview.", []string{
+	{"config", "Push Sandbox and then Production when configured, or pull each active environment’s Relay policy into open-e2ee.config.ts. Use --dry-run to check the target and changes. A Production change or a replaced value needs --yes or a prompt. Review a changed target with oe link PROJECT --dry-run. Identity fields apply only to their environment. Pull --identity includes them. Activate Production before previewing its identity.", []string{
 		"oe config push [--env sandbox|production] [--yes] [--dry-run]",
 		"oe config pull [--identity] [--env sandbox|production] [--yes] [--dry-run]",
 	}},

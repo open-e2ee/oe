@@ -46,7 +46,8 @@ func (r *runner) identityLifecycleCommand(ctx context.Context, args []string) er
 	if err != nil {
 		return err
 	}
-	address, current, err := r.readIdentityCurrent(ctx, configuration.Project, identity.Lifecycle)
+	// Even a preview sends the private target to the selected project.
+	address, current, err := r.readIdentityCurrent(ctx, configuration, identity.Lifecycle, false)
 	if err != nil {
 		return err
 	}
@@ -83,7 +84,7 @@ func (r *runner) identityLifecycleCommand(ctx context.Context, args []string) er
 	if action == "activate" {
 		state = "active"
 	}
-	result, err := r.executeIdentity(ctx, identityExecutionInput{Project: configuration.Project, Action: identity.LifecycleApplyAction,
+	result, err := r.executeIdentity(ctx, identityExecutionInput{Config: configuration, Action: identity.LifecycleApplyAction,
 		LifecycleTarget: &target, LifecycleState: state, Approved: &current, ApprovedTarget: &observation, Consent: true})
 	if err != nil {
 		return identityExecutionFailure(err, r.environment)

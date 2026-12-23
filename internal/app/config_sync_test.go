@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/open-e2ee/oe/internal/binding"
 	"github.com/open-e2ee/oe/internal/config"
 	"github.com/open-e2ee/oe/internal/control"
 	"github.com/open-e2ee/oe/internal/credential"
@@ -414,6 +415,10 @@ type pushConsole struct {
 	fail     map[string]error
 	calls    []string
 	deployed map[string]control.DeployRequest
+	planned  map[string]control.PlanRequest
+	// reads counts the project reads, and onRead runs in each one.
+	reads  int
+	onRead func()
 	// prefix starts each policy change path. It is "relay." when empty.
 	prefix string
 }
@@ -424,7 +429,7 @@ func newPushConsole(t *testing.T, slug string) *pushConsole {
 	sandbox := projectEnvironment(sandboxSignalProtocolRelayURL, "3")
 	sandbox.DeliveryRetentionSeconds, sandbox.AttachmentRetentionSeconds = 2_592_000, 2_592_000
 	return &pushConsole{
-		t: t, fail: map[string]error{}, deployed: map[string]control.DeployRequest{},
+		t: t, fail: map[string]error{}, deployed: map[string]control.DeployRequest{}, planned: map[string]control.PlanRequest{}, onRead: func() {},
 		terms: control.Terms{State: control.TermsRequired, CanAccept: true},
 		project: control.Project{
 			Slug: slug, Writer: "config", Sandbox: sandbox,
@@ -455,6 +460,8 @@ func (c *pushConsole) environment(name string) *control.ProjectEnvironment {
 }
 
 func (c *pushConsole) GetProject(context.Context, control.CredentialRequest, string) (control.Project, error) {
+	c.reads++
+	c.onRead()
 	project := c.project
 	sandbox, production := *c.project.Sandbox, *c.project.Production
 	project.Sandbox, project.Production = &sandbox, &production
@@ -469,6 +476,10 @@ func (c *pushConsole) Plan(_ context.Context, request control.CredentialRequest,
 	if err := c.fail["plan "+plan.Environment]; err != nil {
 		return control.Plan{}, err
 	}
+	if err := c.checkTarget(plan.Environment, plan.ExpectedTarget); err != nil {
+		return control.Plan{}, err
+	}
+	c.planned[plan.Environment] = plan
 	current := c.environment(plan.Environment)
 	active := plan.Environment == "sandbox" || current.State == control.ProductionActive
 	result := control.Plan{
@@ -525,6 +536,9 @@ func (c *pushConsole) Deploy(_ context.Context, request control.CredentialReques
 	if err := c.fail["deploy "+name]; err != nil {
 		return control.Deployment{}, err
 	}
+	if err := c.checkTarget(name, deploy.ExpectedTarget); err != nil {
+		return control.Deployment{}, err
+	}
 	c.deployed[name] = deploy
 	revision, _ := strconv.Atoi(current.Revision)
 	current.Revision = strconv.Itoa(revision + 1)
@@ -533,8 +547,34 @@ func (c *pushConsole) Deploy(_ context.Context, request control.CredentialReques
 	current.SignalProtocolRelayReceipts = new(deploy.Policy.SignalProtocolRelayReceipts)
 	if name == "production" {
 		current.SignalProtocolRelayURL, current.State, current.BlockedBy, current.CanActivate = productionSignalProtocolRelayURL, control.ProductionActive, "", false
+		if c.project.ProjectHandle != "" && current.EnvironmentVersion == "" {
+			current.EnvironmentVersion = liveProduction
+		}
 	}
-	return control.Deployment{ID: "deployment_" + name, Revision: current.Revision, Status: "complete", SignalProtocolRelayURL: current.SignalProtocolRelayURL}, nil
+	deployment := control.Deployment{ID: "deployment_" + name, Revision: current.Revision, Status: "complete", SignalProtocolRelayURL: current.SignalProtocolRelayURL}
+	if deploy.ExpectedTarget != nil {
+		deployment.EnvironmentVersion = current.EnvironmentVersion
+	}
+	return deployment, nil
+}
+
+// checkTarget refuses an expected target as the console does. A console that
+// predates the target refuses its keys.
+func (c *pushConsole) checkTarget(name string, expected *control.ExpectedTarget) error {
+	if expected == nil {
+		return nil
+	}
+	if c.project.ProjectHandle == "" {
+		return &control.APIError{Status: http.StatusConflict, Code: "CONTROL_CONFLICT", Message: "The request body is invalid."}
+	}
+	var version binding.EnvironmentVersion
+	if expected.EnvironmentVersion != nil {
+		version = *expected.EnvironmentVersion
+	}
+	if expected.ProjectHandle != c.project.ProjectHandle || version != c.environment(name).EnvironmentVersion {
+		return staleTarget
+	}
+	return nil
 }
 
 func (c *pushConsole) Terms(context.Context, control.CredentialRequest) (control.Terms, error) {

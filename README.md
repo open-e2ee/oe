@@ -90,8 +90,11 @@ reads the `@open-e2ee/oe/config` import of `open-e2ee.config.ts` with its own
 copy, so the file loads without an install. Without `--project`, the project
 slug comes from the directory name. `--dry-run` needs a session. It shows the
 files that it would change, without a change. A directory that already has
-`open-e2ee.config.ts` fails with `ALREADY_SET_UP`, and a `--project` value
-that is not a slug fails with `PROJECT_INVALID`, exit 2. A slug that the
+`open-e2ee.config.ts` or a Relay connection for the selected variable in
+either local environment file fails with `ALREADY_SET_UP`. If creation
+stopped after writing the connection, run `oe link PROJECT --dry-run` to
+review the project and finish setup. An invalid `--project` slug fails
+with `PROJECT_INVALID`, exit 2. A slug that the
 organization already uses fails with `PROJECT_EXISTS`, exit 2, in the run and
 in the dry run. Its `next` creates a project with another slug, and its
 message also names `oe link` for the project that exists. `oe new` never
@@ -101,6 +104,46 @@ connects a directory to an existing project.
 directory has no config, it writes `open-e2ee.config.ts` from the server
 policy. It then adds the `@open-e2ee/oe` devDependency to a `package.json` and
 names the install command, as `oe new` does.
+
+### Bind a checkout to a project
+
+Two organizations can use the same slug. When the Console supplies a project
+handle, `oe new` and `oe link` save it in the public `target` section of
+`open-e2ee.config.ts`. The section also records the Sandbox version and the
+Production version. An inactive Production has `productionVersion: null`.
+Commit the section so fresh checkouts and CI use the same project. Keep the
+connection files local. The identifiers grant no access.
+
+Upgrade the CLI in your checkout before linking. Update CI and commit the
+bound config together. Earlier versions reject the new section. The new CLI
+requires it for a push when the Console supplies a target. If the config uses
+`relay`, follow
+[Upgrade to 6.0](docs/UPGRADING.md#upgrade-to-60) before linking.
+
+1. Run `oe link chat --dry-run`, replacing `chat` with your project slug.
+   Check the signed-in organization, project handle and both environments.
+2. If the directory already has a config or connection files, use the exact
+   `oe link chat --confirm-target …` command in `next` to approve a new target.
+   A matching target needs no confirmation. Run `oe link` to refresh its files.
+3. Review and commit the config. Repeat the preview after a Sandbox reset,
+   recovery or first Production activation. A policy edit keeps the same target.
+
+`--yes` cannot approve a target change. A refusal leaves the files untouched.
+
+Before passing an assertion or lifecycle target on stdin, bind the checkout
+to the project. The CLI checks the selected environment before reading that
+input, even for a preview or a status check.
+
+| `code`                         | Exit | Cause                                                                                              |
+| ------------------------------ | ---- | -------------------------------------------------------------------------------------------------- |
+| `TARGET_CONFIRMATION_REQUIRED` | 2    | The project, or the version of an environment, is not the one of the directory.                    |
+| `TARGET_CONFIRMATION_STALE`    | 2    | The target changed after the dry run.                                                              |
+| `CONFIG_CONVERSION_REQUIRED`   | 2    | The config uses the deprecated `relay` key. See [Upgrade to 6.0](docs/UPGRADING.md#upgrade-to-60). |
+| `TARGET_UNVERIFIED`            | 1    | The server does not name the target of the project.                                                |
+| `CONFIG_CHANGED`               | 1    | The config changed while `oe link` ran.                                                            |
+
+An older Console may omit the target. An unbound checkout can still work
+with that Console. A bound checkout refuses the downgrade.
 
 For Sandbox, `oe doctor` reads one Sandbox snapshot, so an outage of
 Production or billing does not stop it. `data.firstDevice` and
@@ -599,6 +642,25 @@ or `skipped`, and a push that does not apply every section takes the `code` of
 the first section that did not apply. `oe config push --dry-run` shows the
 changes and changes nothing.
 
+With a bound config, the CLI plans every selected environment before the
+first deploy. If a plan fails, including when the target has changed or
+Production is unreachable, the CLI stops before deploying either environment.
+`--env sandbox` checks only Sandbox and `--env production` checks only
+Production. Each deploy rechecks its target and policy revision. If a deploy
+loses its response, check `oe config push --dry-run` before retrying. A
+previous section may have applied.
+
+When the Console supplies a target, an unbound config can preview a push or
+pull. [Bind the checkout](#bind-a-checkout-to-a-project) before writing.
+Identity commands that take a private assertion or lifecycle target on
+stdin check the binding before reading it, even for a preview or status read.
+First Production activation writes its connection file and returns the link
+preview in `next`. Review the new version before committing it to the config.
+If the server confirms deployment but the CLI cannot save the connection,
+the command exits with `SIGNAL_RELAY_CONNECTION_WRITE_FAILED`. The policy
+receipt keeps its revision and `applied` status. Check the local file and
+follow the link preview in `next` to refresh the connection.
+
 A Production change never waits for an answer that no person can give. Without
 a terminal, under an agent, and in JSON and CI modes, the push stops with
 `CONFIRMATION_REQUIRED`. Review the changes, then run `oe config push --yes`.
@@ -698,7 +760,7 @@ Production section.
 `open-e2ee.config.ts` is public policy. `oe` evaluates it with Node.js 22.18 or
 later and validates its default export against `schema/config-v3.json`. A file
 that uses the deprecated `relay` key validates against `schema/config-v2.json`
-until version 7.0. See [Upgrade to 6.0](#upgrade-to-60). The
+until version 7.0. See [Upgrade to 6.0](docs/UPGRADING.md#upgrade-to-60). The
 schema rejects unknown fields so a secret cannot silently remain in the file. Secrets belong in the service secret store. Login
 credentials belong in the operating-system keychain. Protected CI can supply a
 scoped `OPEN_E2EE_ACCESS_TOKEN`. The CLI keeps it in memory and never stores it.

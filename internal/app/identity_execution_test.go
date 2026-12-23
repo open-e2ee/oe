@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/open-e2ee/oe/internal/config"
 	"github.com/open-e2ee/oe/internal/control"
 	"github.com/open-e2ee/oe/internal/credential"
 	"github.com/open-e2ee/oe/internal/identity"
@@ -86,7 +87,7 @@ func (f executionRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) {
 func identityExecutionInputFor(t *testing.T, action identity.Action) identityExecutionInput {
 	t.Helper()
 	approved := executionDecode[identity.CurrentContext](t, currentExecutionWire)
-	input := identityExecutionInput{Project: "sample", Action: action}
+	input := identityExecutionInput{Config: config.New("sample"), Action: action}
 	switch action {
 	case identity.SelectionApplyAction:
 		target := executionDecode[identity.SelectionTarget](t, `{"mode":"device-owned"}`)
@@ -146,7 +147,7 @@ func TestIdentityExecutionInvalidInputsAndDeadlinesRefuseBeforeAuthority(t *test
 			case "operation-id-on-apply":
 				input.OperationID = "original_001"
 			case "project":
-				input.Project = "../other"
+				input.Config.Project = "../other"
 			case "selection-keys":
 				input.Keys = &keys
 			case "keys-target":
@@ -332,7 +333,7 @@ func TestIdentityApprovedCurrentComparesFullFreshContextBeforeMutation(t *testin
 			r.identities = actual
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
-			result, err := r.executeIdentity(ctx, identityExecutionInput{Project: "sample", Action: identity.SelectionApplyAction,
+			result, err := r.executeIdentity(ctx, identityExecutionInput{Config: config.New("sample"), Action: identity.SelectionApplyAction,
 				Target: &target, Approved: &approved, Consent: true})
 			if name == "same" || name == "refreshed-check-time" {
 				if err != nil || result.Disposition != identity.ReceiptSettled || strings.Join(calls, ",") != "current,preview,select" {
@@ -431,7 +432,7 @@ func TestIdentityApprovedLifecycleEvidenceRefusesBeforePreparation(t *testing.T)
 			r.identities = actual
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
-			result, err := r.executeIdentity(ctx, identityExecutionInput{Project: "sample", Action: identity.LifecycleApplyAction,
+			result, err := r.executeIdentity(ctx, identityExecutionInput{Config: config.New("sample"), Action: identity.LifecycleApplyAction,
 				LifecycleTarget: &target, LifecycleState: "suspended", Approved: &approved, ApprovedTarget: &old, Consent: true})
 			if name == "fresh-correlation" {
 				if err != nil || result.Disposition != identity.ReceiptSettled || strings.Join(calls, ",") != "current,target,prepare,apply" {

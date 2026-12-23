@@ -96,7 +96,11 @@ reads. Do not print the value of the variable.
 
 ## Link a project that exists
 
-Run `oe link my-chat` only when the person names the project `my-chat`.
+Run `oe link my-chat --dry-run` when the person names the project `my-chat`.
+Check the organization and both environments. A target change requires
+the confirmation from this preview. Show the change to the person and
+use the command in `next` only for the target they approve. `--yes` cannot
+confirm a target. If no confirmation is needed, run `oe link my-chat`.
 `oe project list` lists the projects of the organization of the session.
 When no person names a project, ask the person which project to link. When
 the list is empty and `next` is `oe org switch`, the project can be in
@@ -106,8 +110,9 @@ another organization. Follow [The organization](#the-organization).
 the directory has no config. It writes the env file of each active
 environment. When it writes the config, it adds the `@open-e2ee/oe`
 devDependency to `package.json`, as `oe new` does. Run the command in
-`data.install`. In a directory that `open-e2ee.config.ts` already sets up,
-`oe link` rewrites only the env files.
+`data.install`. A link to the current target refreshes the env files.
+Commit the public config so CI uses the same target. After a reset or
+first Production activation, review the new environment before linking again.
 
 ## Check the setup
 
@@ -130,7 +135,7 @@ message. Only an acknowledgment that comes after the wait starts counts.
 | `ORGANIZATION_SIGN_IN_REQUIRED`      | The organization needs its own sign-in, for example SSO. The stored session did not change. Run `next` as in [Log in](#log-in). The person chooses that organization on the sign-in page.                                                           |
 | `ORGANIZATION_SWITCH_FAILED`         | The service confirmed another organization after the switch. Do not run the switch again. Run `next`, and tell the person which organization is current.                                                                                            |
 | `CONTROL_UPDATE_REQUIRED`            | The control API does not support the command yet. Tell the person. Do not run the command again.                                                                                                                                                    |
-| `ALREADY_SET_UP`                     | `open-e2ee.config.ts` already sets up this directory. Do not run `oe new` again. Run `oe link` to write the env files.                                                                                                                              |
+| `ALREADY_SET_UP`                     | A config or local Relay connection exists. Follow [Link a project that exists](#link-a-project-that-exists) to finish setup.                                                                                                                        |
 | `PROJECT_EXISTS`                     | The organization already has a project with this slug. `next` creates a project with another slug. Never replace `next` with `oe link` unless the person asked for that project. Another person can own it.                                         |
 | `PROJECT_INVALID`                    | The `--project` value or the `PROJECT` argument is not a slug. Run `next`. Ask the person before you use a slug that the person did not give.                                                                                                       |
 | `PROJECT_NOT_FOUND`                  | No project that this account can read has this slug in the organization of the session. `next` is `oe project list`. Ask the person which project to link. When the error names another organization, follow [The organization](#the-organization). |

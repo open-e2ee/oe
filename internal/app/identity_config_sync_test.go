@@ -34,6 +34,10 @@ func TestPublicIdentityPullEnrollmentAndExactRoundTrip(t *testing.T) {
 	for _, variant := range variants {
 		t.Run(variant.name, func(t *testing.T) {
 			f := publicIdentityTestFixture(t, "")
+			if variant.name == "firebase" {
+				f.project.ProjectHandle, f.project.Sandbox.EnvironmentVersion, f.project.Production.EnvironmentVersion = acmeHandle, firstSandbox, liveProduction
+				bindTo(t, filepath.Dir(f.path), f.project)
+			}
 			f.current.Configuration.IdentityProfile = executionDecode[identity.InstalledProfile](t, variant.installed)
 			before := publicConfigBytes(t, f.path)
 			exit, out, stderr := f.run(t, "config", "pull", "--env", "sandbox")
@@ -47,6 +51,9 @@ func TestPublicIdentityPullEnrollmentAndExactRoundTrip(t *testing.T) {
 			loaded, err := config.Load(f.path)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if !loaded.Target.Equal(f.project.Target()) {
+				t.Fatal("pulling identity changed the project target")
 			}
 			target, err := loaded.IdentityFor("sandbox")
 			expected := executionDecode[identity.SelectionTarget](t, variant.desired)

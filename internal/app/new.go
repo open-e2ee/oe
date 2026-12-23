@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/open-e2ee/oe/internal/binding"
 	"github.com/open-e2ee/oe/internal/config"
 	"github.com/open-e2ee/oe/internal/control"
 	"github.com/open-e2ee/oe/internal/credential"
@@ -92,6 +93,9 @@ func (r *runner) new(ctx context.Context, args []string) error {
 		}
 		return err
 	}
+	if err := existingConnection(directory, project, connection); err != nil {
+		return err
+	}
 	manifest, err := manifestWithCLI(directory)
 	if err != nil {
 		return err
@@ -119,6 +123,10 @@ func (r *runner) new(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	claims := credential.ClaimsOf(access.AccessToken)
+	if claims.Organization != "" {
+		data["organization"] = map[string]any{"id": claims.Organization}
+	}
 	if *dryRun {
 		projects, err := r.api.ListProjects(ctx, control.CredentialRequest{AccessToken: access.AccessToken})
 		if err != nil {
@@ -143,10 +151,6 @@ func (r *runner) new(ctx context.Context, args []string) error {
 		return r.out.SuccessNext("new", fmt.Sprintf("oe new would create project %s with its Sandbox environment and write %s and .env.local. Nothing was changed.", project, config.Filename), commandLine(rerun), data)
 	}
 
-	claims := credential.ClaimsOf(access.AccessToken)
-	if claims.Organization != "" {
-		data["organization"] = map[string]any{"id": claims.Organization}
-	}
 	credentials := control.CredentialRequest{
 		AccessToken: access.AccessToken,
 		OperationID: newOperationID(r.getenv, claims.Organization, project, directory),
@@ -190,6 +194,14 @@ func (r *runner) new(ctx context.Context, args []string) error {
 	if bootstrap.SandboxSignalProtocolRelayURL == "" {
 		return errors.New("control API returned an incomplete sandbox OpenE2EE Signal Protocol Relay connection")
 	}
+	// A server that predates the target leaves the config unbound.
+	if bootstrap.ProjectHandle != "" {
+		value.Target = &binding.Target{
+			Version: binding.TargetVersion, ProjectHandle: bootstrap.ProjectHandle,
+			SandboxVersion: bootstrap.EnvironmentVersion,
+		}
+		data["target"] = value.Target
+	}
 
 	files, err := writeNewProject(ctx, directory, value, connection, bootstrap.SandboxSignalProtocolRelayURL, r.warn)
 	if err != nil {
@@ -206,8 +218,8 @@ func (r *runner) new(ctx context.Context, args []string) error {
 }
 
 // writeNewProject writes the files of a created project under the project
-// lock and reports each file that changed. The config is last, so a run that
-// stops early leaves no config and its retry replays the operation.
+// lock and reports each file that changed. A retry before the connection
+// lands replays the create. After that, link can finish an interrupted setup.
 func writeNewProject(ctx context.Context, directory string, value config.Config, connection envfile.Connection, signalRelayURL string, warn func(string)) ([]newFileChange, error) {
 	lock, err := projectlock.Acquire(ctx, directory)
 	if err != nil {
@@ -215,6 +227,9 @@ func writeNewProject(ctx context.Context, directory string, value config.Config,
 	}
 	defer lock.Release()
 	if err := alreadySetUp(directory); err != nil {
+		return nil, err
+	}
+	if err := existingConnection(directory, value.Project, connection); err != nil {
 		return nil, err
 	}
 	before := make(map[string][]byte, len(newFiles))
@@ -286,12 +301,38 @@ func plannedChanges(directory string, manifest manifestChange) []newFileChange {
 	return files
 }
 
+// A checkout can have a local Relay connection even if its config was lost.
+// Check before bootstrap and again under the project lock before writing.
+func existingConnection(directory, project string, connection envfile.Connection) error {
+	for _, file := range environmentFiles {
+		value, _, err := envfile.ReadConnection(filepath.Join(directory, file), connection)
+		if err != nil {
+			return err
+		}
+		if value != "" {
+			variable := connection.Variable
+			if variable == envfile.Default.Variable {
+				variable = ""
+			}
+			preview := linkCommand(project, variable, "--dry-run")
+			return &problem{
+				code: "ALREADY_SET_UP", exit: exitUsage, next: preview,
+				message: file + " already holds a Relay connection. Review the project with " + preview + " before linking it.",
+			}
+		}
+	}
+	return nil
+}
+
 // alreadySetUp refuses a directory that a config sets up, in the directory or
 // a parent. oe link connects such a directory to its project.
 func alreadySetUp(directory string) error {
 	path, err := config.Find(directory)
-	if err != nil {
+	if errors.Is(err, config.ErrNotFound) {
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	data := map[string]any{"config": path}
 	if value, err := config.Load(path); err == nil {

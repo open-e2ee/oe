@@ -76,8 +76,10 @@
       },
       {
         "name": "link",
-        "summary": "Link this directory to an OpenE2EE Signal Protocol Relay project that exists and write the Relay connection of each active environment to its env file. With no config, write open-e2ee.config.ts from the server policy. Without PROJECT, rewrite only the env files.",
-        "usage": ["oe link [PROJECT] [--env-var NAME] [--yes] [--dry-run]"]
+        "summary": "Connect this directory to an existing OpenE2EE Signal Protocol Relay project and refresh the local connection files. Without PROJECT, use the linked project or select one. Run oe link PROJECT --dry-run to review a new target. Only --confirm-target can approve a target change in a configured directory.",
+        "usage": [
+          "oe link [PROJECT] [--env-var NAME] [--yes] [--confirm-target TARGET] [--dry-run]"
+        ]
       },
       {
         "name": "project",
@@ -94,7 +96,7 @@
       },
       {
         "name": "config",
-        "summary": "Keep open-e2ee.config.ts and the console in step. push applies the environment sections: Sandbox, then Production when the file has its section. pull writes the OpenE2EE Signal Protocol Relay policy of each active environment into the file with the fewest changes. A Production change or a replaced value needs --yes or a person's answer. --dry-run changes nothing. Optional identity fields apply only to their environment. Pull --identity adds those fields explicitly. Inactive Production activates before a later identity preview.",
+        "summary": "Push Sandbox and then Production when configured, or pull each active environment’s Relay policy into open-e2ee.config.ts. Use --dry-run to check the target and changes. A Production change or a replaced value needs --yes or a prompt. Review a changed target with oe link PROJECT --dry-run. Identity fields apply only to their environment. Pull --identity includes them. Activate Production before previewing its identity.",
         "usage": [
           "oe config push [--env sandbox|production] [--yes] [--dry-run]",
           "oe config pull [--identity] [--env sandbox|production] [--yes] [--dry-run]"
@@ -150,10 +152,7 @@
       }
     ],
     "exitCodes": [
-      {
-        "code": 0,
-        "meaning": "The command succeeded."
-      },
+      { "code": 0, "meaning": "The command succeeded." },
       {
         "code": 1,
         "meaning": "The command failed. The error and its code tell why."
@@ -196,14 +195,8 @@
         "name": "--control-url URL",
         "summary": "Use another control API. It must use HTTPS except on loopback."
       },
-      {
-        "name": "-h, --help",
-        "summary": "Show help."
-      },
-      {
-        "name": "--version",
-        "summary": "Print the CLI version."
-      }
+      { "name": "-h, --help", "summary": "Show help." },
+      { "name": "--version", "summary": "Print the CLI version." }
     ]
   }
 }

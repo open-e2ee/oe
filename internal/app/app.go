@@ -533,13 +533,25 @@ func credentialIsCurrentlyValid(value credential.Credential, now time.Time) bool
 }
 
 func (r *runner) loadConfig() (string, config.Config, error) {
-	path, err := config.Find(r.directory)
+	path, err := r.configPath()
 	if err != nil {
-		return "", config.Config{}, &problem{
+		return "", config.Config{}, err
+	}
+	return loadConfigAt(path)
+}
+
+func (r *runner) configPath() (string, error) {
+	path, err := config.Find(r.directory)
+	if errors.Is(err, config.ErrNotFound) {
+		return "", &problem{
 			code: "CONFIG_NOT_FOUND", exit: exitFailure, next: "oe new", cause: err,
 			message: err.Error() + " in " + r.directory + " or a parent directory",
 		}
 	}
+	return path, err
+}
+
+func loadConfigAt(path string) (string, config.Config, error) {
 	value, err := config.Load(path)
 	if _, ok := errors.AsType[*config.Error](err); ok {
 		return "", config.Config{}, err

@@ -15,6 +15,7 @@ import (
 func TestProjectResetSandboxCommand(t *testing.T) {
 	calls := 0
 	returnSlug := "camzora"
+	verified := false
 	omitSandboxOnRead := false
 	resetStatus := http.StatusOK
 	truncateResponse := false
@@ -25,6 +26,8 @@ func TestProjectResetSandboxCommand(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 			if omitSandboxOnRead {
 				_, _ = w.Write([]byte(`{"slug":"` + returnSlug + `","writer":"config"}`))
+			} else if verified {
+				_, _ = w.Write([]byte(targetBody(returnSlug, acmeHandle, firstSandbox, sandboxSignalProtocolRelayURL)))
 			} else {
 				_, _ = w.Write([]byte(`{"slug":"` + returnSlug + `","writer":"config","sandbox":{"relayUrl":"` + sandboxSignalProtocolRelayURL + `","revision":"1"}}`))
 			}
@@ -172,9 +175,10 @@ func TestProjectResetSandboxCommand(t *testing.T) {
 	}
 
 	// Confirmed reset with --yes succeeds.
+	verified = true
 	callsBefore := calls
 	exit, stdout, _ = run(t, Dependencies{API: client, Store: store, WorkingDir: dir}, "--json", "project", "reset-sandbox", "camzora", "--yes")
-	if exit != 0 || calls != callsBefore+1 || !strings.Contains(stdout, "pk_sandbox_new") {
+	if exit != 0 || calls != callsBefore+1 || !strings.Contains(stdout, "pk_sandbox_new") || !strings.Contains(stdout, `"next":"oe link camzora --dry-run"`) {
 		t.Fatalf("expected sandbox reset success, got exit=%d calls=%d stdout=%s", exit, calls, stdout)
 	}
 }

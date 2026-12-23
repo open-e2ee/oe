@@ -467,9 +467,13 @@ func TestIdentityLostLifecycleReplyRecoversByStatusAndResume(t *testing.T) {
 			if fenced {
 				f.fenceTarget = true
 				f.dependencies.In = strings.NewReader(publicTargetWire)
+				sessions, projects := f.count("/v1/auth/session"), f.count("/v1/projects/sample")
 				exit, out, stderr := f.run(t, "identity", "operation", "status", "--kind", "lifecycle", "--target-stdin", "--env", "sandbox")
 				if exit == 0 || decodeEvent(t, []byte(out)).Code != "IDENTITY_RESULT_INVALID" || f.count("resume") != 0 {
 					t.Fatal("the no-ID read did not meet the fence", exit, out, stderr)
+				}
+				if f.count("/v1/auth/session") != sessions+1 || f.count("/v1/projects/sample") != projects+1 {
+					t.Fatal("expected one session and project check for lifecycle status", f.calls)
 				}
 			}
 			before := f.count("target")

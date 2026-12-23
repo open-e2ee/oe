@@ -155,13 +155,13 @@ func (r *runner) identityConfiguration() (string, config.Config, error) {
 	return path, value, nil
 }
 
-func (r *runner) readIdentityCurrent(ctx context.Context, project string, kind identity.Kind) (identityExecutionContext, identity.CurrentContext, error) {
-	address, err := r.identityContext(ctx, project)
+func (r *runner) readIdentityCurrent(ctx context.Context, value config.Config, kind identity.Kind, readOnly bool) (identityExecutionContext, identity.CurrentContext, error) {
+	address, err := r.identityContext(ctx, value, readOnly)
 	if err != nil {
 		return address, identity.CurrentContext{}, err
 	}
-	value, err := readAddressedIdentityCurrent(ctx, address, kind)
-	return address, value, err
+	current, err := readAddressedIdentityCurrent(ctx, address, kind)
+	return address, current, err
 }
 
 func readAddressedIdentityCurrent(ctx context.Context, address identityExecutionContext, kind identity.Kind) (identity.CurrentContext, error) {
@@ -183,7 +183,7 @@ func (r *runner) identityCurrentCommand(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, current, err := r.readIdentityCurrent(ctx, configuration.Project, identity.Selection)
+	_, current, err := r.readIdentityCurrent(ctx, configuration, identity.Selection, true)
 	if err != nil {
 		return err
 	}
@@ -278,7 +278,7 @@ func (r *runner) identitySelectCommand(ctx context.Context, args []string) error
 	if err != nil || target == nil {
 		return identityCommandProblem("IDENTITY_INPUT_INVALID", "Declare a complete public identity for the selected environment.", "oe help config", exitUsage)
 	}
-	address, current, err := r.readIdentityCurrent(ctx, configuration.Project, identity.Selection)
+	address, current, err := r.readIdentityCurrent(ctx, configuration, identity.Selection, options.dryRun)
 	if err != nil {
 		return err
 	}
@@ -296,7 +296,7 @@ func (r *runner) identitySelectCommand(ctx context.Context, args []string) error
 	if err := r.approveIdentity(command, changes, options); err != nil {
 		return err
 	}
-	result, err := r.executeIdentity(ctx, identityExecutionInput{Project: configuration.Project, Action: identity.SelectionApplyAction,
+	result, err := r.executeIdentity(ctx, identityExecutionInput{Config: configuration, Action: identity.SelectionApplyAction,
 		Target: target, Approved: &current, Consent: true})
 	if err != nil {
 		return identityExecutionFailure(err, r.environment)
@@ -357,7 +357,7 @@ func (r *runner) identityKeysCommand(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	address, err := r.identityContext(ctx, configuration.Project)
+	address, err := r.identityContext(ctx, configuration, options.dryRun)
 	if err != nil {
 		return err
 	}
@@ -386,7 +386,7 @@ func (r *runner) identityKeysCommand(ctx context.Context, args []string) error {
 	if err := r.approveIdentity(command, changes, options); err != nil {
 		return err
 	}
-	result, err := r.executeIdentity(ctx, identityExecutionInput{Project: configuration.Project, Action: identity.KeysReplaceAction,
+	result, err := r.executeIdentity(ctx, identityExecutionInput{Config: configuration, Action: identity.KeysReplaceAction,
 		Keys: &keys, Approved: &current, Consent: true})
 	if err != nil {
 		return identityExecutionFailure(err, r.environment)

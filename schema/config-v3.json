@@ -14,6 +14,9 @@
       "type": "string",
       "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
     },
+    "target": {
+      "$ref": "#/$defs/target"
+    },
     "signalRelay": {
       "$ref": "#/$defs/signalRelayPolicy"
     },
@@ -32,6 +35,35 @@
     }
   },
   "$defs": {
+    "target": {
+      "description": "The project and the environment versions that this directory is bound to. oe new and oe link write it from a server reply. The identifiers are public and give no access.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "projectHandle",
+        "sandboxVersion",
+        "productionVersion"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "projectHandle": {
+          "type": "string",
+          "pattern": "^project_[A-Za-z0-9_-]{43}$"
+        },
+        "sandboxVersion": {
+          "type": "string",
+          "pattern": "^envver_[A-Za-z0-9_-]{43}$"
+        },
+        "productionVersion": {
+          "description": "null when Production is not active.",
+          "type": ["string", "null"],
+          "pattern": "^envver_[A-Za-z0-9_-]{43}$"
+        }
+      }
+    },
     "retention": {
       "enum": ["1h", "6h", "12h", "1d", "3d", "7d", "14d", "30d"]
     },
