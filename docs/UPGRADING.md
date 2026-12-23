@@ -2,6 +2,26 @@
 
 This guide covers breaking or renamed contracts across `oe` major releases.
 
+## Bind an existing checkout to a project
+
+These steps apply when `oe link --help` lists `--confirm-target` and the
+Console supplies a project handle. If your config still uses `relay`, first
+[upgrade to 6.0](#upgrade-to-60).
+
+1. Upgrade your local CLI. Check `oe org show` before selecting a project.
+2. Run `oe link PROJECT --dry-run`. Replace `PROJECT` with the project slug.
+   Check the Organization, project and environment versions. If you use a
+   custom variable, include `--env-var NAME`.
+3. Follow the confirmation command in `next`. Review the changes. Commit
+   `open-e2ee.config.ts` and the CLI update for CI together. Keep local env
+   files out of version control.
+
+Older CLIs reject the new `target` section. A new CLI can preview an unbound
+config, but `--yes` cannot bind it. After a Sandbox reset, recovery or first
+Production activation, repeat the preview and commit the updated config.
+If the server cannot verify the target, wait for service recovery and leave
+the binding in place.
+
 ## Upgrade to 6.0
 
 Version 6.0 renames each OpenE2EE Signal Protocol Relay name that `oe` keeps in
