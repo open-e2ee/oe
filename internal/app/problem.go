@@ -10,6 +10,7 @@ import (
 
 	"github.com/open-e2ee/oe/internal/config"
 	"github.com/open-e2ee/oe/internal/control"
+	"github.com/open-e2ee/oe/internal/credential"
 	"github.com/open-e2ee/oe/internal/output"
 )
 
@@ -61,6 +62,25 @@ var authVerbs = map[string]string{"login": "login", "logout": "logout", "whoami"
 
 func loginRequired(code, message string, cause error) error {
 	return &problem{code: code, message: message, next: "oe auth login", exit: exitAuthentication, cause: cause}
+}
+
+// sessionFailure gives a write of the stored session that lost to another oe
+// command its code. SESSION_CHANGED is not temporary: a second run would act
+// for the other session, so next shows that session first.
+func sessionFailure(err error) error {
+	switch {
+	case errors.Is(err, credential.ErrSessionChanged):
+		return &problem{
+			code: "SESSION_CHANGED", exit: exitFailure, next: "oe auth status", cause: err,
+			message: "another oe command changed the stored session, so this command stopped and kept that change; check the session, then run the command again",
+		}
+	case errors.Is(err, credential.ErrSessionBusy):
+		return &problem{
+			code: "SESSION_BUSY", exit: exitTemporary, cause: err,
+			message: "another oe command is still changing the stored session; run the command again",
+		}
+	}
+	return err
 }
 
 // classify gives every error that reaches Run a code and an exit status. A

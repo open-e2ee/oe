@@ -3,8 +3,6 @@ package app
 import (
 	"bufio"
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -33,7 +31,7 @@ func (r *runner) auth(ctx context.Context, args []string) error {
 	case "status":
 		return r.authStatus(ctx, args[1:])
 	case "logout":
-		return r.authLogout(args[1:])
+		return r.authLogout(ctx, args[1:])
 	default:
 		return usageError("auth", fmt.Sprintf("unknown auth command %q", args[0]))
 	}
@@ -393,7 +391,7 @@ func nullable(value string) any {
 	return value
 }
 
-func (r *runner) authLogout(args []string) error {
+func (r *runner) authLogout(ctx context.Context, args []string) error {
 	if err := parseFlags(newFlags("auth logout"), "auth", args); err != nil {
 		return err
 	}
@@ -401,8 +399,8 @@ func (r *runner) authLogout(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := r.store.Delete(profile); err != nil {
-		return err
+	if err := r.sessions.Logout(ctx, profile); err != nil {
+		return sessionFailure(err)
 	}
 	message := "Logged out. The OS keychain holds no session for " + profile + "."
 	environment := r.getenv(envvar.AccessToken.Current) != ""
@@ -410,30 +408,6 @@ func (r *runner) authLogout(args []string) error {
 		message += " OPEN_E2EE_ACCESS_TOKEN is still set, so later commands still use it."
 	}
 	return r.out.Success("auth logout", message, map[string]any{"profile": profile, "environmentCredential": environment})
-}
-
-// sessionClaims are the claims of a WorkOS access token that oe new reads
-// without a request. The control API verifies the token; the CLI decodes the
-// claims only to key an operation and to report the organization ID. A token
-// that is not a JWT has none.
-type sessionClaims struct {
-	Organization string `json:"org_id"`
-}
-
-func sessionClaimsOf(token string) sessionClaims {
-	var claims sessionClaims
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return claims
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return claims
-	}
-	if err := json.Unmarshal(payload, &claims); err != nil {
-		return sessionClaims{}
-	}
-	return claims
 }
 
 // termsDocuments is never nil, so JSON shows an empty list, not null.

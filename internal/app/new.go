@@ -19,6 +19,7 @@ import (
 
 	"github.com/open-e2ee/oe/internal/config"
 	"github.com/open-e2ee/oe/internal/control"
+	"github.com/open-e2ee/oe/internal/credential"
 	"github.com/open-e2ee/oe/internal/envfile"
 	"github.com/open-e2ee/oe/internal/envvar"
 	"github.com/open-e2ee/oe/internal/projectlock"
@@ -142,7 +143,7 @@ func (r *runner) new(ctx context.Context, args []string) error {
 		return r.out.SuccessNext("new", fmt.Sprintf("oe new would create project %s with its Sandbox environment and write %s and .env.local. Nothing was changed.", project, config.Filename), commandLine(rerun), data)
 	}
 
-	claims := sessionClaimsOf(access.AccessToken)
+	claims := credential.ClaimsOf(access.AccessToken)
 	if claims.Organization != "" {
 		data["organization"] = map[string]any{"id": claims.Organization}
 	}

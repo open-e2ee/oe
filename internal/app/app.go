@@ -58,6 +58,7 @@ type runner struct {
 	identities  control.IdentityFactory
 	http        *http.Client
 	store       credential.Store
+	sessions    *credential.Sessions
 	in          io.Reader
 	interactive func() bool
 	out         *output.Writer
@@ -83,7 +84,10 @@ type runner struct {
 	harness agent.Harness
 	// credentialSource is the source of the credential that access resolved,
 	// such as environment for OPEN_E2EE_ACCESS_TOKEN. It is empty before access.
-	credentialSource       string
+	credentialSource string
+	// session is the stored session that the run uses. It is empty before
+	// access. A login or a switch of the run replaces it, and a refresh renews it.
+	session                credential.Credential
 	protectionBypass       string
 	protectionBypassSource string
 }
@@ -196,7 +200,7 @@ func Run(ctx context.Context, args []string, dependencies Dependencies) int {
 	// One buffered reader serves every prompt of the run, so a prompt that
 	// follows another reads the next line and not the buffer of the first.
 	r := &runner{
-		api: api, identities: identities, http: dependencies.HTTP, store: dependencies.Store, in: bufio.NewReader(dependencies.In),
+		api: api, identities: identities, http: dependencies.HTTP, store: dependencies.Store, sessions: credential.NewSessions(dependencies.Store), in: bufio.NewReader(dependencies.In),
 		interactive: dependencies.Interactive, out: writer, plainOut: dependencies.Out, errOut: dependencies.Err,
 		openURL: dependencies.OpenURL, sleep: dependencies.Sleep, now: dependencies.Now,
 		getenv: dependencies.Getenv, symlink: dependencies.Symlink, directory: dependencies.WorkingDir,
@@ -295,11 +299,17 @@ func (r *runner) runCanonical(ctx context.Context, command string, args []string
 }
 
 // interactiveLogin runs the device flow and stores the session. announce shows
-// the person the verification URL and the code before the CLI polls.
+// the person the verification URL and the code before the CLI polls. A logout,
+// another login or a switch that ends during the wait stays in effect, and the
+// login then stores nothing.
 func (r *runner) interactiveLogin(ctx context.Context, timeout time.Duration, announce func(control.Authorization)) (credential.Credential, error) {
 	profile, err := credential.Profile(r.controlURL)
 	if err != nil {
 		return credential.Credential{}, err
+	}
+	login, err := r.sessions.BeginLogin(ctx, profile)
+	if err != nil {
+		return credential.Credential{}, sessionFailure(err)
 	}
 	authorization, err := r.api.StartAuthorization(ctx, control.AuthorizationRequest{})
 	if err != nil {
@@ -335,12 +345,16 @@ func (r *runner) interactiveLogin(ctx context.Context, timeout time.Duration, an
 			}
 			value := credential.Credential{
 				AccessToken: token.AccessToken, ExpiresAt: token.ExpiresAt,
-				RefreshToken: token.RefreshToken, ProtectionBypass: r.protectionBypass,
+				RefreshToken: token.RefreshToken,
 			}
-			if err := r.store.Set(profile, value); err != nil {
-				return credential.Credential{}, err
+			if r.protectionBypassSource == "environment" {
+				value.ProtectionBypass = r.protectionBypass
 			}
-			value.Source = "keychain"
+			value, err = r.sessions.CommitLogin(ctx, profile, login, value)
+			if err != nil {
+				return credential.Credential{}, sessionFailure(err)
+			}
+			r.session = value
 			return value, nil
 		}
 		if token.RetryAfterSeconds > 0 {
@@ -424,7 +438,9 @@ func controlPolicy(value config.Config, environment string) (control.SignalProto
 }
 
 // access resolves and refreshes the session, and checks its local scope. An
-// empty scope checks none; the control API checks the token either way.
+// empty scope checks none; the control API checks the token either way. A run
+// uses one session: when another command stored a different one since the first
+// access, the failure is SESSION_CHANGED.
 func (r *runner) access(ctx context.Context, scope string, loginWhenMissing bool) (credential.Credential, error) {
 	profile, err := credential.Profile(r.controlURL)
 	if err != nil {
@@ -444,28 +460,16 @@ func (r *runner) access(ctx context.Context, scope string, loginWhenMissing bool
 	if client, ok := r.api.(*control.Client); ok {
 		client.SetCredentialSource(value.Source)
 	}
-	if value.Source != "environment" && value.RefreshToken != "" && credentialNeedsRefresh(value, r.now()) {
-		refreshed, refreshErr := r.api.RefreshAuthorization(ctx, value.RefreshToken, "")
-		if refreshErr != nil {
-			if errors.Is(refreshErr, control.ErrSessionExpired) {
-				if err := credential.DeleteSession(r.store, profile); err != nil {
-					return credential.Credential{}, fmt.Errorf("remove the expired WorkOS session: %w", err)
-				}
-				return credential.Credential{}, loginRequired("SESSION_EXPIRED", "the WorkOS session expired; run oe auth login again", refreshErr)
-			}
-			if !credentialIsCurrentlyValid(value, r.now()) {
-				return credential.Credential{}, fmt.Errorf("refresh the WorkOS session: %w", refreshErr)
-			}
-		} else {
-			value = credential.Credential{
-				AccessToken: refreshed.AccessToken, ExpiresAt: refreshed.ExpiresAt,
-				RefreshToken: refreshed.RefreshToken, Source: "keychain",
-				ProtectionBypass: value.ProtectionBypass,
-			}
-			if err := r.store.Set(profile, value); err != nil {
+	if value.Source != "environment" {
+		if r.session.AccessToken != "" && !credential.SameSession(r.session, value) {
+			return credential.Credential{}, sessionFailure(credential.ErrSessionChanged)
+		}
+		if value.RefreshToken != "" && credentialNeedsRefresh(value, r.now()) {
+			if value, err = r.refreshSession(ctx, profile, value); err != nil {
 				return credential.Credential{}, err
 			}
 		}
+		r.session = value
 	}
 	if scope == "" {
 		return value, nil
@@ -474,6 +478,45 @@ func (r *runner) access(ctx context.Context, scope string, loginWhenMissing bool
 		return credential.Credential{}, &problem{code: "SCOPE_REQUIRED", message: err.Error(), exit: exitFailure, cause: err}
 	}
 	return value, nil
+}
+
+// refreshSession renews value, or returns the session that another command
+// renewed first. When the refresh fails or its lock is not free, a session that
+// is still valid stays in use.
+func (r *runner) refreshSession(ctx context.Context, profile string, value credential.Credential) (credential.Credential, error) {
+	var refreshErr error
+	refreshed, err := r.sessions.Rotate(ctx, profile, value, func(current credential.Credential) (credential.Credential, error) {
+		value = current
+		if current.RefreshToken == "" || !credentialNeedsRefresh(current, r.now()) {
+			return current, nil
+		}
+		var token control.Token
+		token, refreshErr = r.api.RefreshAuthorization(ctx, current.RefreshToken, "")
+		if errors.Is(refreshErr, control.ErrSessionExpired) {
+			return credential.Credential{}, fmt.Errorf("%w: %w", credential.ErrSessionEnded, refreshErr)
+		}
+		return credential.Credential{
+			AccessToken: token.AccessToken, ExpiresAt: token.ExpiresAt, RefreshToken: token.RefreshToken,
+		}, refreshErr
+	})
+	switch {
+	case err == nil:
+		return refreshed, nil
+	case errors.Is(err, credential.ErrNotFound):
+		return credential.Credential{}, loginRequired("AUTHENTICATION_REQUIRED", "another oe command removed the session for "+profile+"; run oe auth login", err)
+	case errors.Is(err, credential.ErrSessionEnded):
+		return credential.Credential{}, loginRequired("SESSION_EXPIRED", "the WorkOS session expired; run oe auth login again", err)
+	case errors.Is(err, credential.ErrSessionChanged):
+		return credential.Credential{}, sessionFailure(err)
+	}
+	unlocked := errors.Is(err, credential.ErrSessionBusy) || errors.Is(err, credential.ErrSessionLock)
+	if (refreshErr != nil || unlocked) && ctx.Err() == nil && credentialIsCurrentlyValid(value, r.now()) {
+		return value, nil
+	}
+	if refreshErr != nil {
+		return credential.Credential{}, fmt.Errorf("refresh the WorkOS session: %w", err)
+	}
+	return credential.Credential{}, sessionFailure(err)
 }
 
 func credentialNeedsRefresh(value credential.Credential, now time.Time) bool {

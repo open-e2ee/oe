@@ -521,7 +521,8 @@ func (r *runner) readPlanChange(ctx context.Context, access *credential.Credenti
 }
 
 // refreshedAccess renews a stored session that nears its expiry during a
-// wait. A credential from the environment stays as it is.
+// wait. A credential from the environment stays as it is. access refuses a
+// session that is not the session of the run.
 func (r *runner) refreshedAccess(ctx context.Context, access credential.Credential) (credential.Credential, error) {
 	if access.Source == "environment" || access.RefreshToken == "" || !credentialNeedsRefresh(access, r.now()) {
 		return access, nil
@@ -589,7 +590,10 @@ var (
 // upgradeFailure gives a refusal of a plan route the exit and the guidance of
 // its code. No next or message names the quote token.
 func (r *runner) upgradeFailure(err error, options upgradeOptions, page string) error {
-	if _, ok := errors.AsType[*problem](err); ok {
+	if known, ok := errors.AsType[*problem](err); ok {
+		if known.exit == exitTemporary && known.next == "" {
+			known.next = options.retryCommand()
+		}
 		return err
 	}
 	failure := classify(err, options.retryCommand(), r.environment)

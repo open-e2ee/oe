@@ -409,6 +409,13 @@ When no person approves the device in time, the login fails with
 give the person the new URL and code. `--timeout` sets the wait. The wait ends
 earlier when the code expires.
 
+Several `oe` commands can run at the same time, in any directory. A logout, a
+login, or an organization switch stays in effect when an older command ends
+later. The older command stores nothing and stops with `SESSION_CHANGED`, exit
+1, and `next` is `oe auth status`. Check the session before you run the
+command again, because it can be in another organization. `SESSION_BUSY`, exit
+6, means that another command held the session lock for 30 seconds.
+
 The organization accepts the terms once. When `data.terms` is `required`, show
 the person the URL of each document in `data.documents`, and run
 `oe auth login --accept-terms` only after the person agrees. With a stored
@@ -692,6 +699,12 @@ Each project has one writer mode:
 
 - `config` makes the repository the desired-state writer.
 - `console` makes the console the desired-state writer.
+
+Commands that refresh, replace, or remove the stored session take an advisory
+lock for that control URL. The lock files are in `open-e2ee/sessions` in the
+configuration directory of the OS user, and they hold no credential. A command
+that uses `OPEN_E2EE_ACCESS_TOKEN`, or a stored session that needs no refresh,
+writes no lock file.
 
 Local mutation commands take an advisory project lock on `.open-e2ee.lock`, an
 empty file next to `open-e2ee.config.ts`. The file stays after the command, and
