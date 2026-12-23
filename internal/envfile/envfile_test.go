@@ -120,6 +120,45 @@ func TestDetectKeepsAnOverrideWithAFrameworkName(t *testing.T) {
 	}
 }
 
+// TestDetectComparesBothFiles proves that Detect takes an override from one
+// file only when a write to the other file replaces no setting of the app, and
+// that Sandbox detection follows .env.local alone.
+func TestDetectComparesBothFiles(t *testing.T) {
+	block := func(comment, variable string) string { return comment + "\n" + variable + "=" + signalRelayURL + "\n" }
+	chat, framework := Connection{Variable: "CHAT_RELAY"}, block(configuredComment, nextConnection.Variable)
+	override := block(overrideComment, chat.Variable)
+	for _, test := range []struct {
+		name, sandbox, production string
+		want, wantSandbox         Connection // An empty want is a refusal.
+	}{
+		{"other setting in the sandbox file", framework[len(configuredComment)+1:] + "CHAT_RELAY=unrelated\n", override, Connection{}, nextConnection},
+		{"other setting in the production file", override, "CHAT_RELAY=unrelated\n", Connection{}, chat},
+		{"other setting before a connection", override, "CHAT_RELAY=unrelated\nCHAT_RELAY=" + signalRelayURL + "\n", Connection{}, chat},
+		{"two overrides", override, block(configuredComment, "OTHER_RELAY"), Connection{}, chat},
+		{"framework in the sandbox file", framework, override, Connection{}, nextConnection},
+		{"framework in the production file", override, framework, Connection{}, chat},
+		{"one override in both files", override, override, chat, chat},
+		{"placeholder", "CHAT_RELAY=\n", override, chat, nextConnection},
+		{"connection with no comment", override, "CHAT_RELAY=" + signalRelayURL + "\n", chat, chat},
+		{"two frameworks", block(configuredComment, "VITE_OPEN_E2EE_SIGNAL_RELAY_URL"), framework, nextConnection, nextConnection},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			directory := t.TempDir()
+			for file, contents := range map[string]string{"package.json": `{"dependencies":{"next":"16.0.0"}}`, ".env.local": test.sandbox, ".env.production.local": test.production} {
+				if err := os.WriteFile(filepath.Join(directory, file), []byte(contents), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, err := Detect(directory, ""); got != test.want || (err != nil) != (test.want == Connection{}) {
+				t.Errorf("Detect = %#v, %v; want %#v", got, err, test.want)
+			}
+			if got, err := DetectSandbox(directory); err != nil || got != test.wantSandbox {
+				t.Errorf("DetectSandbox = %#v, %v; want %#v", got, err, test.wantSandbox)
+			}
+		})
+	}
+}
+
 func TestDetectRefusesAnInvalidManifestOrOverride(t *testing.T) {
 	directory := t.TempDir()
 	if err := os.WriteFile(filepath.Join(directory, "package.json"), []byte(`{"dependencies":`), 0o644); err != nil {

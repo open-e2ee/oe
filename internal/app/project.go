@@ -11,7 +11,6 @@ import (
 	"github.com/open-e2ee/oe/internal/config"
 	"github.com/open-e2ee/oe/internal/control"
 	"github.com/open-e2ee/oe/internal/credential"
-	"github.com/open-e2ee/oe/internal/envfile"
 )
 
 func (r *runner) project(ctx context.Context, args []string) error {
@@ -72,7 +71,7 @@ func (r *runner) project(ctx context.Context, args []string) error {
 		if signalRelayURL == "" {
 			return r.environmentNotActive(project.Slug, project.Writer, r.environment)
 		}
-		connection, err := envfile.Detect(filepath.Dir(mustConfigPath(r.directory)), "")
+		connection, err := detectConnection(filepath.Dir(mustConfigPath(r.directory)), r.environment)
 		if err != nil {
 			return err
 		}

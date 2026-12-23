@@ -52,12 +52,7 @@ func (r *runner) doctor(ctx context.Context, args []string) error {
 	if value.Format == config.FormatV2 {
 		r.warn(configFormatWarning)
 	}
-	var connection envfile.Connection
-	if r.environment == "sandbox" {
-		connection, err = envfile.DetectSandbox(filepath.Dir(path))
-	} else {
-		connection, err = envfile.Detect(filepath.Dir(path), "")
-	}
+	connection, err := detectConnection(filepath.Dir(path), r.environment)
 	if err != nil {
 		return fmt.Errorf("doctor found a problem: %w", err)
 	}

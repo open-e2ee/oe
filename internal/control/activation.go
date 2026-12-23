@@ -43,26 +43,27 @@ func (c *Client) Activation(ctx context.Context, credential CredentialRequest, p
 }
 
 func parseActivation(raw []byte) (Activation, error) {
-	// The raw fields tell an absent field from a null one.
-	var wire struct {
-		FirstDevice            *bool           `json:"firstDevice"`
-		FirstAcknowledged      *bool           `json:"firstAcknowledged"`
-		SignalProtocolRelayURL json.RawMessage `json:"signalRelayUrl"`
-		RecoveryGeneration     json.RawMessage `json:"recoveryGeneration"`
-	}
-	if json.Unmarshal(raw, &wire) != nil {
+	// The keys of a map are exact. A struct also takes "FirstDevice" for
+	// firstDevice, so a misspelled field could replace the evidence.
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
 		return Activation{}, ErrActivation
 	}
-	result := Activation{FirstDevice: wire.FirstDevice, FirstAcknowledged: wire.FirstAcknowledged}
-	if wire.SignalProtocolRelayURL == nil && wire.RecoveryGeneration == nil {
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(raw, &fields) != nil || len(fields) != 2 || result.FirstDevice == nil || result.FirstAcknowledged == nil {
+	var result Activation
+	for name, target := range map[string]any{
+		"firstDevice":        &result.FirstDevice,
+		"firstAcknowledged":  &result.FirstAcknowledged,
+		"signalRelayUrl":     &result.SignalProtocolRelayURL,
+		"recoveryGeneration": &result.RecoveryGeneration,
+	} {
+		if value, ok := fields[name]; ok && json.Unmarshal(value, target) != nil {
 			return Activation{}, ErrActivation
 		}
-		return result, nil
 	}
-	if json.Unmarshal(wire.SignalProtocolRelayURL, &result.SignalProtocolRelayURL) != nil || result.SignalProtocolRelayURL == "" ||
-		json.Unmarshal(wire.RecoveryGeneration, &result.RecoveryGeneration) != nil || result.RecoveryGeneration < 1 {
+	// An older console gives exactly the two booleans. Every other response
+	// must name the connection and its generation.
+	older := len(fields) == 2 && result.FirstDevice != nil && result.FirstAcknowledged != nil
+	if !older && (result.SignalProtocolRelayURL == "" || result.RecoveryGeneration < 1) {
 		return Activation{}, ErrActivation
 	}
 	return result, nil

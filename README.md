@@ -733,7 +733,12 @@ The first match in the table wins. `--env-var NAME` of `oe new` and `oe link`
 chooses another variable, which can be the name of another framework. Later
 commands keep that variable while the comment of the CLI stays on the line
 before it. To go back, give `--env-var` the name that the table gives for the
-app. The CLI replaces only its own comment and
+app. When the CLI reuses an override across environments, it first checks
+both files. It stops if they name different variables or if the override
+would replace an unrelated setting in the other file. To choose a variable
+for both, run `oe link --env-var NAME`. Sandbox checks read only `.env.local`.
+
+The CLI replaces only its own comment and
 the lines that assign its variable. It keeps every other line, the line
 breaks, an `export` prefix, and the file permissions. Until version 7.0, the
 CLI also sets a line that assigns the old name of its variable. See

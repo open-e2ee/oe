@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -35,6 +36,11 @@ const (
 	// person chose. The name alone does not show that choice.
 	overrideComment     = "# Public Signal Protocol Relay connection, in the variable of --env-var. This is not a credential."
 	unconfiguredComment = "# Signal Protocol Relay connection is not configured for this environment."
+)
+
+const (
+	sandboxFile    = ".env.local"
+	productionFile = ".env.production.local"
 )
 
 type framework struct {
@@ -78,6 +84,10 @@ func detected(framework string, name envvar.Name) Connection {
 // wins. Next is the variable of an earlier override, which the env files keep.
 // Otherwise package.json chooses. An override with the name that package.json
 // chooses ends an earlier override, so the variable follows package.json again.
+//
+// Write replaces every assignment of the variable. So Detect refuses an earlier
+// override when the files disagree about the variable, or when it holds
+// something else in the file that does not mark it.
 func Detect(directory, override string) (Connection, error) {
 	if override != "" {
 		if !variableName.MatchString(override) {
@@ -88,20 +98,42 @@ func Detect(directory, override string) (Connection, error) {
 		}
 		return Connection{Variable: override}, nil
 	}
-	return keptConnection(directory, false)
+	sandbox, err := readEnvBlock(directory, sandboxFile)
+	if err != nil {
+		return Connection{}, err
+	}
+	production, err := readEnvBlock(directory, productionFile)
+	if err != nil {
+		return Connection{}, err
+	}
+	if !sandbox.override && !production.override {
+		return manifestConnection(directory)
+	}
+	if sandbox.variable != "" && production.variable != "" && sandbox.variable != production.variable {
+		return Connection{}, fmt.Errorf("%s holds the Relay connection in %s, and %s holds it in %s; choose one variable with oe link --env-var NAME",
+			sandboxFile, sandbox.variable, productionFile, production.variable)
+	}
+	kept, marked, other, block := sandbox.variable, sandboxFile, productionFile, production
+	if kept == "" {
+		kept, marked, other, block = production.variable, productionFile, sandboxFile, sandbox
+	}
+	if block.variable == "" && block.holdsOther(kept) {
+		return Connection{}, fmt.Errorf("%s holds the Relay connection in %s, but %s sets %s to something else; choose another variable with oe link --env-var NAME",
+			marked, kept, other, kept)
+	}
+	return Connection{Variable: kept}, nil
 }
 
-// DetectSandbox chooses the variable as Detect does with no override, for a
-// command that only reads .env.local. A .env.production.local that cannot be
-// read does not stop it. A command that writes uses Detect, because it must
-// know the variable of both files before it changes one.
+// DetectSandbox chooses the variable of .env.local for a command that writes no
+// Production file. It never reads .env.production.local, whose variable says
+// nothing about .env.local.
 func DetectSandbox(directory string) (Connection, error) {
-	return keptConnection(directory, true)
-}
-
-func keptConnection(directory string, sandboxOnly bool) (Connection, error) {
-	if kept, err := overrideVariable(directory, sandboxOnly); err != nil || kept != "" {
-		return Connection{Variable: kept}, err
+	sandbox, err := readEnvBlock(directory, sandboxFile)
+	if err != nil {
+		return Connection{}, err
+	}
+	if sandbox.override {
+		return Connection{Variable: sandbox.variable}, nil
 	}
 	return manifestConnection(directory)
 }
@@ -143,30 +175,38 @@ func frameworkName(variable string) bool {
 	})
 }
 
-// overrideVariable returns the variable of an override in the block that Write
-// put in an env file in directory, or "" when no override chose it. After
-// configuredComment, the name of a framework is not an override, so an app that
-// changes its framework gets the new name. sandboxOnly accepts a
-// .env.production.local that cannot be read.
-func overrideVariable(directory string, sandboxOnly bool) (string, error) {
-	for _, file := range []string{".env.local", ".env.production.local"} {
-		contents, err := os.ReadFile(filepath.Join(directory, file))
-		if errors.Is(err, os.ErrNotExist) || (err != nil && sandboxOnly && file == ".env.production.local") {
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		comment, variable := writtenBlock(split(string(contents)))
-		if variable == "" {
-			continue
-		}
-		if comment == configuredComment && frameworkName(variable) {
-			return "", nil
-		}
-		return variable, nil
+// envBlock is what one env file says about the variable of the connection.
+// variable is the one in the block of Write, or "" when the file has no block.
+// override reports that a person chose variable. After configuredComment, the
+// name of a framework is not an override, so an app that changes its framework
+// gets the new name.
+type envBlock struct {
+	lines    []line
+	variable string
+	override bool
+}
+
+// readEnvBlock reads file in directory. A missing file has no block.
+func readEnvBlock(directory, file string) (envBlock, error) {
+	contents, err := os.ReadFile(filepath.Join(directory, file))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return envBlock{}, err
 	}
-	return "", nil
+	lines := split(string(contents))
+	comment, variable := writtenBlock(lines)
+	override := variable != "" && (comment == overrideComment || !frameworkName(variable))
+	return envBlock{lines: lines, variable: variable, override: override}, nil
+}
+
+// holdsOther reports whether an assignment of variable has a value that is not
+// empty and not a Relay connection.
+func (b envBlock) holdsOther(variable string) bool {
+	for key, value := range assignments(b.lines) {
+		if key == variable && value != "" && !isConnection(value) {
+			return true
+		}
+	}
+	return false
 }
 
 // writtenBlock returns the comment and the variable of the first block of
@@ -357,20 +397,31 @@ func Read(path, variable string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	lines := split(string(contents))
 	result := ""
-	for index := 0; index < len(lines); index++ {
-		key, value, _, isAssignment := assignment(lines[index].text)
-		if !isAssignment {
-			continue
-		}
-		end := valueEnd(lines, index, value)
+	for key, value := range assignments(split(string(contents))) {
 		if key == variable {
-			result = unquote(lines, index, end, value)
+			result = value
 		}
-		index = end
 	}
 	return result, nil
+}
+
+// assignments yields the key and the unquoted value of each assignment in
+// lines.
+func assignments(lines []line) iter.Seq2[string, string] {
+	return func(yield func(string, string) bool) {
+		for index := 0; index < len(lines); index++ {
+			key, value, _, isAssignment := assignment(lines[index].text)
+			if !isAssignment {
+				continue
+			}
+			end := valueEnd(lines, index, value)
+			if !yield(key, unquote(lines, index, end, value)) {
+				return
+			}
+			index = end
+		}
+	}
 }
 
 // unquote returns the value of the assignment on lines[start:end+1], whose

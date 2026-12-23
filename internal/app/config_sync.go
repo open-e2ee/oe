@@ -350,7 +350,8 @@ func (r *runner) configPush(ctx context.Context, args []string) error {
 		}
 	}
 	directory := filepath.Dir(path)
-	connection, err := envfile.Detect(directory, "")
+	// environments ends with Production when the push writes its env file.
+	connection, err := detectConnection(directory, environments[len(environments)-1])
 	if err != nil {
 		return err
 	}

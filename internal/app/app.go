@@ -737,6 +737,15 @@ func slug(value string) string {
 // connection.
 var environmentFiles = map[string]string{"sandbox": ".env.local", "production": ".env.production.local"}
 
+// detectConnection chooses the variable that environment uses in directory
+// when no --env-var names one. Sandbox does not depend on the Production file.
+func detectConnection(directory, environment string) (envfile.Connection, error) {
+	if environment == "sandbox" {
+		return envfile.DetectSandbox(directory)
+	}
+	return envfile.Detect(directory, "")
+}
+
 // writeSignalProtocolRelayEnvironment writes signalRelayURL to filename in the
 // project directory under the connection variable, and keeps the file out of
 // version control. warn receives the deprecation warning when the file still

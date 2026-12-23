@@ -366,6 +366,7 @@ func TestSandboxDoctorReportsTheActivationSnapshot(t *testing.T) {
 	}{
 		{"no device", noEvidence, false, false, "Registered device: no\n", "First message acknowledged: no"},
 		{"acknowledged before this run", acknowledged, true, true, "Registered device: yes\n", "First message acknowledged: yes, before this check"},
+		{"evidence beside a misspelled field", noEvidence + `"FirstDevice":true,"FIRSTACKNOWLEDGED":true,`, false, false, "Registered device: no\n", "First message acknowledged: no"},
 		{"evidence absent", "", nil, nil, "Registered device: unknown\n", "First message acknowledged: unknown"},
 		{"evidence null", `"firstDevice":true,"firstAcknowledged":null,`, true, nil, "Registered device: yes\n", "First message acknowledged: unknown"},
 	} {
@@ -401,6 +402,7 @@ func TestSandboxDoctorReadsAnOlderConsole(t *testing.T) {
 		{"empty", `{}`, false},
 		{"null", `null`, false},
 		{"one old field", `{"firstDevice":true}`, false},
+		{"misspelled old field", `{"FirstDevice":true,"firstAcknowledged":true}`, false},
 		{"null old field", `{"firstDevice":true,"firstAcknowledged":null}`, false},
 		{"no generation", `{` + acknowledged + `"signalRelayUrl":"%s` + sandboxConnectionPath + `"}`, false},
 		{"no connection", `{` + acknowledged + `"recoveryGeneration":1}`, false},
