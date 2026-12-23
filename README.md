@@ -114,8 +114,10 @@ Production version. An inactive Production has `productionVersion: null`.
 Commit the section so fresh checkouts and CI use the same project. Keep the
 connection files local. The identifiers grant no access.
 
-Upgrade the CLI in every checkout and CI job first. Earlier versions reject
-the new section. For a config that uses `relay`, follow
+Upgrade the CLI in your checkout before linking. Update CI and commit the
+bound config together. Earlier versions reject the new section. The new CLI
+requires it for a push when the Console supplies a target. If the config uses
+`relay`, follow
 [Upgrade to 6.0](docs/UPGRADING.md#upgrade-to-60) before linking.
 
 1. Run `oe link chat --dry-run`, replacing `chat` with your project slug.
@@ -127,6 +129,10 @@ the new section. For a config that uses `relay`, follow
    recovery or first Production activation. A policy edit keeps the same target.
 
 `--yes` cannot approve a target change. A refusal leaves the files untouched.
+
+Before passing an assertion or lifecycle target on stdin, bind the checkout
+to the project. The CLI checks the selected environment before reading that
+input, even for a preview or a status check.
 
 | `code`                         | Exit | Cause                                                                                              |
 | ------------------------------ | ---- | -------------------------------------------------------------------------------------------------- |
