@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -255,15 +256,21 @@ func TestDoctorWaitRefusesAnAcknowledgmentFromBeforeTheWait(t *testing.T) {
 // activationConsole serves the control routes that Sandbox doctor can read,
 // and the Relay connection of the project. answer gives the status and body of
 // each activation read, counted from 1. %s in a body is the origin of the
-// server. The full project read fails, as it does when Production or billing
-// is unavailable, unless project holds its body. directory is the linked
-// directory of the run.
+// server. The full project read and the project list fail, as they do when
+// Production or billing is unavailable, unless project holds the body of the
+// project read. projectReads counts the requests of both. directory is the
+// linked directory of the run, and prepare changes it before the run.
 type activationConsole struct {
-	answer    func(read int) (int, string)
-	project   string
-	reads     int
-	directory string
+	answer        func(read int) (int, string)
+	project       string
+	projectStatus int
+	reads         int
+	projectReads  int
+	directory     string
+	prepare       func(directory, connection string) error
 }
+
+const conflictBody = `{"code":"CONTROL_CONFLICT","message":"The Relay project deletion is in progress."}`
 
 const sandboxConnectionPath = "/signal/v1/connection/pk_sandbox_public"
 
@@ -297,12 +304,18 @@ func (c *activationConsole) doctor(t *testing.T, dependencies Dependencies, args
 	mux.HandleFunc("GET /v1/health", func(response http.ResponseWriter, _ *http.Request) {
 		write(response, http.StatusOK, `{"status":"ok"}`)
 	})
+	const unavailable = `{"code":"AUTHORITY_UNAVAILABLE","message":"Production is unavailable."}`
+	mux.HandleFunc("GET /v1/projects", func(response http.ResponseWriter, _ *http.Request) {
+		c.projectReads++
+		write(response, http.StatusServiceUnavailable, unavailable)
+	})
 	mux.HandleFunc("GET /v1/projects/wait-chat", func(response http.ResponseWriter, _ *http.Request) {
+		c.projectReads++
 		if c.project == "" {
-			write(response, http.StatusServiceUnavailable, `{"code":"AUTHORITY_UNAVAILABLE","message":"Production is unavailable."}`)
+			write(response, http.StatusServiceUnavailable, unavailable)
 			return
 		}
-		write(response, http.StatusOK, c.project)
+		write(response, cmp.Or(c.projectStatus, http.StatusOK), c.project)
 	})
 	mux.HandleFunc("GET /v1/projects/wait-chat/activation", func(response http.ResponseWriter, _ *http.Request) {
 		c.reads++
@@ -319,6 +332,11 @@ func (c *activationConsole) doctor(t *testing.T, dependencies Dependencies, args
 	c.directory = initializedProject(t, "wait-chat")
 	if err := writeSignalProtocolRelayEnvironment(c.directory, ".env.local", envfile.Default, server.URL+sandboxConnectionPath, noWarning(t)); err != nil {
 		t.Fatal(err)
+	}
+	if c.prepare != nil {
+		if err := c.prepare(c.directory, server.URL+sandboxConnectionPath); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if dependencies.Store == nil {
 		dependencies.Store = readSession(t)
@@ -379,6 +397,7 @@ func TestSandboxDoctorReadsAnOlderConsole(t *testing.T) {
 		ok         bool
 	}{
 		{"two fields", `{"firstDevice":true,"firstAcknowledged":true}`, true},
+		{"unknown third field", `{"firstDevice":true,"firstAcknowledged":true,"connection":"%s` + sandboxConnectionPath + `"}`, false},
 		{"empty", `{}`, false},
 		{"null", `null`, false},
 		{"one old field", `{"firstDevice":true}`, false},
@@ -454,7 +473,8 @@ func TestDoctorWaitKeepsItsBaselineAcrossATransientError(t *testing.T) {
 
 // TestDoctorWaitStopsWhenItsEvidenceNoLongerApplies proves that the first
 // answer of another target, or a refusal, ends the wait even when it shows an
-// acknowledgment.
+// acknowledgment. No answer sends doctor to the project read or the project
+// list, which read Production and billing and can hide the refusal.
 func TestDoctorWaitStopsWhenItsEvidenceNoLongerApplies(t *testing.T) {
 	for _, test := range []struct {
 		name         string
@@ -462,11 +482,12 @@ func TestDoctorWaitStopsWhenItsEvidenceNoLongerApplies(t *testing.T) {
 		body, code   string
 		next         string
 	}{
-		{"Sandbox reset", http.StatusOK, exitFailure, currentActivation(acknowledged, 2), "FIRST_MESSAGE_WAIT_INVALIDATED", "oe doctor"},
-		{"other connection", http.StatusOK, exitFailure, `{` + acknowledged + `"signalRelayUrl":"%s/signal/v1/connection/pk_sandbox_other","recoveryGeneration":1}`, "SIGNAL_RELAY_CONNECTION_STALE", "oe link"},
+		{"recovery with the same connection", http.StatusOK, exitFailure, currentActivation(acknowledged, 2), "FIRST_MESSAGE_WAIT_INVALIDATED", "oe doctor"},
+		{"Sandbox reset to a new first generation", http.StatusOK, exitFailure, `{` + acknowledged + `"signalRelayUrl":"%s/signal/v1/connection/pk_sandbox_other","recoveryGeneration":1}`, "SIGNAL_RELAY_CONNECTION_STALE", "oe link"},
 		{"connection no longer named", http.StatusOK, exitFailure, `{"firstDevice":true,"firstAcknowledged":true}`, "FIRST_MESSAGE_WAIT_INVALIDATED", "oe doctor"},
 		{"malformed answer", http.StatusOK, exitFailure, `{` + acknowledged + `"recoveryGeneration":1}`, "COMMAND_FAILED", ""},
 		{"session refused", http.StatusUnauthorized, exitAuthentication, `{"code":"AUTHENTICATION_REQUIRED","message":"sign in"}`, "AUTHENTICATION_REQUIRED", "oe auth login"},
+		{"project deletion", http.StatusConflict, exitFailure, conflictBody, "CONTROL_CONFLICT", ""},
 		{"project removed", http.StatusNotFound, exitFailure, `{"code":"PROJECT_NOT_FOUND","message":"no project"}`, "PROJECT_NOT_FOUND", "oe project list"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -478,10 +499,16 @@ func TestDoctorWaitStopsWhenItsEvidenceNoLongerApplies(t *testing.T) {
 			}}
 			exit, events, stdout := console.doctor(t, Dependencies{Sleep: noSleep}, "--wait")
 			last := events[len(events)-1]
-			if exit != test.exit || last.Code != test.code || last.Next != test.next || console.reads != 2 {
-				t.Fatalf("the wait gave exit=%d reads=%d %s", exit, console.reads, stdout)
+			if exit != test.exit || last.Code != test.code || last.Next != test.next || console.reads != 2 || console.projectReads != 0 {
+				t.Fatalf("the wait gave exit=%d reads=%d project reads=%d %s", exit, console.reads, console.projectReads, stdout)
 			}
 		})
+	}
+
+	console := &activationConsole{answer: func(int) (int, string) { return http.StatusConflict, conflictBody }}
+	exit, events, stdout := console.doctor(t, Dependencies{})
+	if exit != exitFailure || events[0].Code != "CONTROL_CONFLICT" || !strings.Contains(events[0].Error, "deletion is in progress") || console.projectReads != 0 {
+		t.Fatalf("doctor of a project in deletion gave exit=%d project reads=%d %s", exit, console.projectReads, stdout)
 	}
 }
 
@@ -527,15 +554,18 @@ export default {};
 // TestDoctorWaitChecksTheConnectionOfAnOlderConsole proves that a Sandbox
 // reset, which an older console does not show in its activation, cannot pass
 // as the acknowledgment of the old Sandbox. An outage of the project read
-// does not end the wait.
+// does not end the wait. Each poll sends each request once, also the project
+// list that explains a refusal.
 func TestDoctorWaitChecksTheConnectionOfAnOlderConsole(t *testing.T) {
 	for _, test := range []struct {
-		name, during, after string
-		exit, reads         int
-		code                string
+		name, during, after       string
+		status                    int
+		exit, reads, projectReads int
+		code                      string
 	}{
-		{"reset", projectBody("/signal/v1/connection/pk_sandbox_reset"), "", exitFailure, 2, "SIGNAL_RELAY_CONNECTION_STALE"},
-		{"outage", "", projectBody(sandboxConnectionPath), 0, 3, ""},
+		{"reset", projectBody("/signal/v1/connection/pk_sandbox_reset"), "", http.StatusOK, exitFailure, 2, 2, "SIGNAL_RELAY_CONNECTION_STALE"},
+		{"outage", "", projectBody(sandboxConnectionPath), http.StatusOK, 0, 3, 3, ""},
+		{"refusal", conflictBody, "", http.StatusConflict, exitFailure, 2, 3, "CONTROL_CONFLICT"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			console := &activationConsole{project: projectBody(sandboxConnectionPath)}
@@ -544,15 +574,15 @@ func TestDoctorWaitChecksTheConnectionOfAnOlderConsole(t *testing.T) {
 				case 1:
 					return http.StatusOK, `{"firstDevice":false,"firstAcknowledged":false}`
 				case 2:
-					console.project = test.during
+					console.project, console.projectStatus = test.during, test.status
 				default:
 					console.project = test.after
 				}
 				return http.StatusOK, `{"firstDevice":true,"firstAcknowledged":true}`
 			}
 			exit, events, stdout := console.doctor(t, Dependencies{Sleep: noSleep}, "--wait")
-			if last := events[len(events)-1]; exit != test.exit || last.Code != test.code || console.reads != test.reads {
-				t.Fatalf("the wait gave exit=%d reads=%d %s", exit, console.reads, stdout)
+			if last := events[len(events)-1]; exit != test.exit || last.Code != test.code || console.reads != test.reads || console.projectReads != test.projectReads {
+				t.Fatalf("the wait gave exit=%d reads=%d project reads=%d %s", exit, console.reads, console.projectReads, stdout)
 			}
 		})
 	}
@@ -602,6 +632,32 @@ func TestDoctorWaitTimesOutDuringAnOutage(t *testing.T) {
 	}}, "--wait", "--timeout", "50ms")
 	if last := events[len(events)-1]; exit != exitTemporary || last.Code != "FIRST_MESSAGE_TIMED_OUT" || last.Next != "oe --json-stream doctor --wait --timeout 50ms" {
 		t.Fatalf("the outage gave exit=%d %s", exit, stdout)
+	}
+}
+
+// TestSandboxDoctorNeedsNoProductionFile proves that Sandbox doctor passes
+// with a connection that a person put in .env.local, when the Production env
+// file cannot be read. A directory in its place fails each read on every
+// platform.
+func TestSandboxDoctorNeedsNoProductionFile(t *testing.T) {
+	console := &activationConsole{answer: func(read int) (int, string) {
+		if read == 1 {
+			return http.StatusOK, currentActivation(noEvidence, 1)
+		}
+		return http.StatusOK, currentActivation(acknowledged, 1)
+	}}
+	console.prepare = func(directory, connection string) error {
+		if err := os.Mkdir(filepath.Join(directory, ".env.production.local"), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(directory, ".env.local"), []byte(envfile.Default.Variable+"="+connection+"\n"), 0o644)
+	}
+	exit, events, stdout := console.doctor(t, Dependencies{Sleep: noSleep}, "--wait")
+	if exit != 0 || events[len(events)-1].Status != "ok" {
+		t.Fatalf("doctor gave exit=%d %s", exit, stdout)
+	}
+	if next := setupNext(console.directory); next != "oe doctor" {
+		t.Fatalf("the login names %q", next)
 	}
 }
 

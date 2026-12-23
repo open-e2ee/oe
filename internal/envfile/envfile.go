@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -52,7 +53,11 @@ var frameworks = []framework{
 	{"vite", "Vite", envvar.ViteSignalRelayURL},
 }
 
-var variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var (
+	variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	// connectionPath ends with the publishable key of the environment.
+	connectionPath = regexp.MustCompile(`^/signal/v1/connection/[A-Za-z0-9_-]+$`)
+)
 
 // Connection names the variable that holds the Relay connection URL.
 // Framework is the framework that chose the variable. It is empty when an
@@ -83,7 +88,19 @@ func Detect(directory, override string) (Connection, error) {
 		}
 		return Connection{Variable: override}, nil
 	}
-	if kept, err := overrideVariable(directory); err != nil || kept != "" {
+	return keptConnection(directory, false)
+}
+
+// DetectSandbox chooses the variable as Detect does with no override, for a
+// command that only reads .env.local. A .env.production.local that cannot be
+// read does not stop it. A command that writes uses Detect, because it must
+// know the variable of both files before it changes one.
+func DetectSandbox(directory string) (Connection, error) {
+	return keptConnection(directory, true)
+}
+
+func keptConnection(directory string, sandboxOnly bool) (Connection, error) {
+	if kept, err := overrideVariable(directory, sandboxOnly); err != nil || kept != "" {
 		return Connection{Variable: kept}, err
 	}
 	return manifestConnection(directory)
@@ -129,35 +146,57 @@ func frameworkName(variable string) bool {
 // overrideVariable returns the variable of an override in the block that Write
 // put in an env file in directory, or "" when no override chose it. After
 // configuredComment, the name of a framework is not an override, so an app that
-// changes its framework gets the new name. The value must be a Relay
-// connection: a person can edit the file, and Write replaces every assignment
-// of the variable that Detect chooses.
-func overrideVariable(directory string) (string, error) {
+// changes its framework gets the new name. sandboxOnly accepts a
+// .env.production.local that cannot be read.
+func overrideVariable(directory string, sandboxOnly bool) (string, error) {
 	for _, file := range []string{".env.local", ".env.production.local"} {
 		contents, err := os.ReadFile(filepath.Join(directory, file))
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) || (err != nil && sandboxOnly && file == ".env.production.local") {
 			continue
 		}
 		if err != nil {
 			return "", err
 		}
-		lines := split(string(contents))
-		comment := slices.IndexFunc(lines, func(current line) bool {
-			return current.text == configuredComment || current.text == overrideComment
-		})
-		if comment < 0 || comment+1 == len(lines) {
+		comment, variable := writtenBlock(split(string(contents)))
+		if variable == "" {
 			continue
 		}
-		key, value, _, ok := assignment(lines[comment+1].text)
-		if !ok || !variableName.MatchString(key) || !strings.Contains(value, "/signal/v1/connection/") {
-			continue
-		}
-		if lines[comment].text == configuredComment && frameworkName(key) {
+		if comment == configuredComment && frameworkName(variable) {
 			return "", nil
 		}
-		return key, nil
+		return variable, nil
 	}
 	return "", nil
+}
+
+// writtenBlock returns the comment and the variable of the first block of
+// Write in lines, or "" when they hold none. The value must be a Relay
+// connection: a person can edit the file, and Write replaces every assignment
+// of the variable that Detect chooses. A line inside a quoted value is part of
+// that value, never a block.
+func writtenBlock(lines []line) (comment, variable string) {
+	for index := 0; index < len(lines); index++ {
+		key, value, _, isAssignment := assignment(lines[index].text)
+		if !isAssignment {
+			comment = lines[index].text
+			continue
+		}
+		end := valueEnd(lines, index, value)
+		if (comment == configuredComment || comment == overrideComment) && variableName.MatchString(key) &&
+			isConnection(unquote(lines, index, end, value)) {
+			return comment, key
+		}
+		comment, index = "", end
+	}
+	return "", ""
+}
+
+// isConnection reports whether value is the URL of a Relay connection, on any
+// host, because a test or a local Relay has its own.
+func isConnection(value string) bool {
+	parsed, err := url.Parse(value)
+	return err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Host != "" && parsed.User == nil &&
+		parsed.RawQuery == "" && parsed.Fragment == "" && connectionPath.MatchString(parsed.EscapedPath())
 }
 
 // line is one line of an env file. ending is "\n", "\r\n", or "" for a last

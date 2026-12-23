@@ -52,7 +52,12 @@ func (r *runner) doctor(ctx context.Context, args []string) error {
 	if value.Format == config.FormatV2 {
 		r.warn(configFormatWarning)
 	}
-	connection, err := envfile.Detect(filepath.Dir(path), "")
+	var connection envfile.Connection
+	if r.environment == "sandbox" {
+		connection, err = envfile.DetectSandbox(filepath.Dir(path))
+	} else {
+		connection, err = envfile.Detect(filepath.Dir(path), "")
+	}
 	if err != nil {
 		return fmt.Errorf("doctor found a problem: %w", err)
 	}
@@ -82,7 +87,7 @@ func (r *runner) doctor(ctx context.Context, args []string) error {
 	// no connection in it, and then the project read gives the connection.
 	var activation control.Activation
 	if r.environment == "sandbox" {
-		if activation, err = r.getActivation(ctx, access, value.Project); err != nil {
+		if activation, err = r.getActivation(ctx, control.CredentialRequest{AccessToken: access.AccessToken}, value.Project); err != nil {
 			return fmt.Errorf("doctor found a problem: project authority: %w", err)
 		}
 		checks["firstDevice"] = activation.FirstDevice
@@ -235,7 +240,7 @@ func (r *runner) localTarget() (localTarget, error) {
 		return localTarget{}, err
 	}
 	directory := filepath.Dir(path)
-	variable, err := envfile.Detect(directory, "")
+	variable, err := envfile.DetectSandbox(directory)
 	if err != nil {
 		return localTarget{}, err
 	}
@@ -251,9 +256,12 @@ func (r *runner) localTarget() (localTarget, error) {
 //
 // A transient failure keeps baseline and polls again later. A refusal ends the
 // wait. So does a change of the organization, the local files, the connection,
-// or the recovery generation, because an acknowledgment is then about another
-// Sandbox. Each poll resolves the session again, which sees oe org switch in
-// another terminal and refreshes a session that expires.
+// or the recovery generation, because an acknowledgment is then not about the
+// Sandbox of baseline. A reset replaces the connection, and its generation can
+// start at 1 again. A recovery keeps the connection and changes the
+// generation. Each poll sends each request once, so pollDelay sets the load on
+// a control API that fails. Each poll resolves the session again, which sees
+// oe org switch in another terminal and refreshes a session that expires.
 func (r *runner) waitForFirstMessage(ctx context.Context, access credential.Credential, project string, target localTarget, baseline control.Activation, timeout time.Duration) error {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -266,14 +274,15 @@ func (r *runner) waitForFirstMessage(ctx context.Context, access credential.Cred
 		if sessionClaimsOf(current.AccessToken).Organization != organization {
 			return control.Activation{}, waitInvalidated("the session moved to another organization")
 		}
-		state, err := readNamedProject(waitCtx, r, current, project, once(r.api.Activation))
+		request := control.CredentialRequest{AccessToken: current.AccessToken, SingleAttempt: true}
+		state, err := r.getActivation(waitCtx, request, project)
 		if err != nil {
 			return control.Activation{}, err
 		}
 		// An older console names no connection in its activation, so only the
 		// project read shows that a reset replaced the Sandbox.
 		if baseline.SignalProtocolRelayURL == "" && state.SignalProtocolRelayURL == "" && hasFirstMessage(state) {
-			latest, err := readNamedProject(waitCtx, r, current, project, once(r.api.GetProject))
+			latest, err := r.readFullProject(waitCtx, request, project)
 			if err != nil {
 				return control.Activation{}, err
 			}
@@ -307,7 +316,7 @@ func (r *runner) waitForFirstMessage(ctx context.Context, access credential.Cred
 		case state.SignalProtocolRelayURL != baseline.SignalProtocolRelayURL:
 			return waitInvalidated("the control API changed its activation contract")
 		case state.RecoveryGeneration != baseline.RecoveryGeneration:
-			return waitInvalidated("the Sandbox was reset")
+			return waitInvalidated("the Sandbox was recovered to a new generation")
 		case hasFirstMessage(state):
 			if err := waitCtx.Err(); err != nil {
 				return firstMessageTimeout(ctx, waitCtx, timeout, err, nil)

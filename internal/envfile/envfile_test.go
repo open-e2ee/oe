@@ -55,6 +55,13 @@ func TestDetectKeepsACustomVariable(t *testing.T) {
 		{"production file", ".env.production.local", configuredComment + "\r\nexport CHAT_RELAY=" + signalRelayURL + "\r\n", Connection{"", "CHAT_RELAY", ""}},
 		{"variable of an earlier framework", ".env.local", configuredComment + "\nVITE_OPEN_E2EE_SIGNAL_RELAY_URL=" + signalRelayURL + "\n", nextConnection},
 		{"other variable after the comment", ".env.local", configuredComment + "\nDATABASE_URL=postgres://localhost/app\n", nextConnection},
+		{"quoted value", ".env.local", overrideComment + "\nCHAT_RELAY=\"" + signalRelayURL + "\" # mine\n", Connection{"", "CHAT_RELAY", ""}},
+		{"local fixture", ".env.local", configuredComment + "\nCHAT_RELAY=http://127.0.0.1:8787/signal/v1/connection/pk_sandbox_public\n", Connection{"", "CHAT_RELAY", ""}},
+		{"block copied into a secret", ".env.local", "NOTES=\"\n" + configuredComment + "\nCHAT_URL=" + signalRelayURL + "\n\"\nCHAT_URL=https://chat.example\n", nextConnection},
+		{"block after a copy in a secret", ".env.local", "NOTES=\"\n" + configuredComment + "\nCHAT_URL=" + signalRelayURL + "\n\"\n" + configuredComment + "\nCHAT_RELAY=" + signalRelayURL + "\n", Connection{"", "CHAT_RELAY", ""}},
+		{"connection in a comment", ".env.local", configuredComment + "\nDATABASE_URL=postgres://localhost/app # was " + signalRelayURL + "\n", nextConnection},
+		{"connection in a query", ".env.local", configuredComment + "\nLOGIN_URL=https://app.example/login?next=/signal/v1/connection/pk_sandbox_public\n", nextConnection},
+		{"path below a connection", ".env.local", configuredComment + "\nCHAT_URL=" + signalRelayURL + "/devices\n", nextConnection},
 		{"connection that the CLI did not write", ".env.local", "CHAT_RELAY=" + signalRelayURL + "\n", nextConnection},
 	} {
 		t.Run(test.name, func(t *testing.T) {

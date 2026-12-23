@@ -104,9 +104,10 @@ names the install command, as `oe new` does.
 
 For Sandbox, `oe doctor` reads one Sandbox snapshot, so an outage of
 Production or billing does not stop it. `data.firstDevice` and
-`data.firstAcknowledged` are `true`, `false`, or `null` when the control API
-does not know. They are history, apart from the connection checks: a passed
-check with `firstAcknowledged: true` does not prove a new message.
+`data.firstAcknowledged` are `true` or `false`. A `null` means that the control
+API gave no value, so do not read it as `false`. They are history, apart from
+the connection checks: a passed check with `firstAcknowledged: true` does not
+prove a new message.
 
 `oe doctor --wait` waits for a managed message that is acknowledged after the
 wait starts. When no message is acknowledged before `--timeout`, it fails with
@@ -119,11 +120,15 @@ wait, it fails with `FIRST_MESSAGE_STATE_UNKNOWN`, exit 6.
 
 The wait continues through a temporary failure of the control API, with longer
 pauses, until `--timeout`. It stops at the first refusal. It also stops when
-its evidence is about another target: a changed connection gives
-`SIGNAL_RELAY_CONNECTION_STALE`, and a reset Sandbox or another organization
-gives `FIRST_MESSAGE_WAIT_INVALIDATED`, exit 1. A change of the local config
-file or of the connection in `.env.local` gives that code too. The wait does
-not run a config file that changed.
+its evidence is about another target. A Sandbox reset replaces the connection,
+so it gives `SIGNAL_RELAY_CONNECTION_STALE`, exit 1, and `next` is `oe link`.
+These changes give `FIRST_MESSAGE_WAIT_INVALIDATED`, exit 1, and `next` is
+`oe doctor`:
+
+- The service recovers the Sandbox and keeps its connection.
+- The session moves to another organization.
+- The local config file or the connection in `.env.local` changes. The wait
+  does not run a config file that changed.
 
 ## Command contract
 
@@ -566,7 +571,8 @@ also gives that code to a project that it is deleting or that cannot take a
 request yet, so run the command again once. When the refusal stays, the
 service holds an inconsistent record that no `oe` command repairs. `next` is
 empty, and `action.url` is the page where a person reports the slug and the
-error.
+error. `oe doctor` for Sandbox does not read the project list, so its
+`CONTROL_CONFLICT` has only the reason that the control API gives.
 
 `oe config push` applies the Sandbox section, then the Production section. The
 `production` entry under `environments` is the opt-in: without it, a push never

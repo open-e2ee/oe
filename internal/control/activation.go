@@ -9,10 +9,13 @@ import (
 )
 
 // Activation is one snapshot of the Sandbox of a project. Nil evidence is
-// unknown, and it is never a no. RecoveryGeneration changes when a reset
-// replaces the Sandbox, so evidence of another generation is about another
-// Sandbox. A console that is older than the snapshot gives the evidence only.
-// Then SignalProtocolRelayURL is "" and RecoveryGeneration is 0.
+// unknown, and it is never a no. The current console gives both values, and nil
+// keeps an absent or null one from passing as a no. A reset replaces
+// SignalProtocolRelayURL, and RecoveryGeneration can start at 1 again. A
+// recovery keeps the URL and changes RecoveryGeneration. So evidence belongs to
+// the URL and the generation together. A console that is older than the
+// snapshot gives the evidence only. Then SignalProtocolRelayURL is "" and
+// RecoveryGeneration is 0.
 type Activation struct {
 	FirstDevice            *bool
 	FirstAcknowledged      *bool
@@ -52,7 +55,8 @@ func parseActivation(raw []byte) (Activation, error) {
 	}
 	result := Activation{FirstDevice: wire.FirstDevice, FirstAcknowledged: wire.FirstAcknowledged}
 	if wire.SignalProtocolRelayURL == nil && wire.RecoveryGeneration == nil {
-		if result.FirstDevice == nil || result.FirstAcknowledged == nil {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil || len(fields) != 2 || result.FirstDevice == nil || result.FirstAcknowledged == nil {
 			return Activation{}, ErrActivation
 		}
 		return result, nil
