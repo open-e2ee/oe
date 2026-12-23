@@ -39,6 +39,9 @@ type CredentialRequest struct {
 	// sent again, so a failed attempt is retried as it is without an
 	// OperationID.
 	Replayable bool
+	// SingleAttempt sends the request once. The caller repeats the read on its
+	// own schedule, so immediate retries would only add load to an outage.
+	SingleAttempt bool
 }
 
 type AuthorizationRequest struct{}
@@ -86,11 +89,6 @@ type Bootstrap struct {
 	Revision                      string `json:"revision"`
 	SandboxSignalProtocolRelayURL string `json:"sandboxRelayUrl"`
 	Environment                   string `json:"environment"`
-}
-
-type Activation struct {
-	FirstDevice       bool `json:"firstDevice"`
-	FirstAcknowledged bool `json:"firstAcknowledged"`
 }
 
 type PlanRequest struct {

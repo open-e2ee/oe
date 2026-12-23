@@ -29,19 +29,24 @@ import (
 var Default = detected("", envvar.SignalRelayURL)
 
 const (
-	configuredComment   = "# Public Signal Protocol Relay connection. This is not a credential."
+	configuredComment = "# Public Signal Protocol Relay connection. This is not a credential."
+	// overrideComment is the configuredComment of a framework name that a
+	// person chose. The name alone does not show that choice.
+	overrideComment     = "# Public Signal Protocol Relay connection, in the variable of --env-var. This is not a credential."
 	unconfiguredComment = "# Signal Protocol Relay connection is not configured for this environment."
 )
+
+type framework struct {
+	dependency, name string
+	variable         envvar.Name
+}
 
 // frameworks maps a package.json dependency to the variable that the
 // framework exposes to client code. The names match the console mapping in
 // src/lib/managed-signal-relay-setup-guidance.ts. The order is the precedence:
 // other frameworks and their test tools can also depend on vite, so vite is
 // last.
-var frameworks = []struct {
-	dependency, framework string
-	variable              envvar.Name
-}{
+var frameworks = []framework{
 	{"next", "Next.js", envvar.NextSignalRelayURL},
 	{"expo", "Expo", envvar.ExpoSignalRelayURL},
 	{"vite", "Vite", envvar.ViteSignalRelayURL},
@@ -64,17 +69,30 @@ func detected(framework string, name envvar.Name) Connection {
 	return Connection{Framework: framework, Variable: name.Current, Deprecated: name.Deprecated}
 }
 
-// Detect chooses the variable for the app in directory from the dependencies
-// and devDependencies in its package.json. A non-empty override wins, and
-// Detect then does not read package.json. A directory with no package.json
-// gets Default.
+// Detect chooses the variable for the app in directory. A non-empty override
+// wins. Next is the variable of an earlier override, which the env files keep.
+// Otherwise package.json chooses. An override with the name that package.json
+// chooses ends an earlier override, so the variable follows package.json again.
 func Detect(directory, override string) (Connection, error) {
 	if override != "" {
 		if !variableName.MatchString(override) {
 			return Connection{}, fmt.Errorf("%q is not an environment variable name", override)
 		}
+		if automatic, err := manifestConnection(directory); err == nil && automatic.Variable == override {
+			return automatic, nil
+		}
 		return Connection{Variable: override}, nil
 	}
+	if kept, err := overrideVariable(directory); err != nil || kept != "" {
+		return Connection{Variable: kept}, err
+	}
+	return manifestConnection(directory)
+}
+
+// manifestConnection chooses the variable from the dependencies and
+// devDependencies in package.json. A directory with no package.json gets
+// Default.
+func manifestConnection(directory string) (Connection, error) {
 	path := filepath.Join(directory, "package.json")
 	contents, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -94,10 +112,52 @@ func Detect(directory, override string) (Connection, error) {
 		_, dependency := manifest.Dependencies[candidate.dependency]
 		_, devDependency := manifest.DevDependencies[candidate.dependency]
 		if dependency || devDependency {
-			return detected(candidate.framework, candidate.variable), nil
+			return detected(candidate.name, candidate.variable), nil
 		}
 	}
 	return Default, nil
+}
+
+// frameworkName reports whether package.json can choose variable, or an earlier
+// oe could.
+func frameworkName(variable string) bool {
+	return variable == Default.Variable || variable == Default.Deprecated || slices.ContainsFunc(frameworks, func(candidate framework) bool {
+		return variable == candidate.variable.Current || variable == candidate.variable.Deprecated
+	})
+}
+
+// overrideVariable returns the variable of an override in the block that Write
+// put in an env file in directory, or "" when no override chose it. After
+// configuredComment, the name of a framework is not an override, so an app that
+// changes its framework gets the new name. The value must be a Relay
+// connection: a person can edit the file, and Write replaces every assignment
+// of the variable that Detect chooses.
+func overrideVariable(directory string) (string, error) {
+	for _, file := range []string{".env.local", ".env.production.local"} {
+		contents, err := os.ReadFile(filepath.Join(directory, file))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		lines := split(string(contents))
+		comment := slices.IndexFunc(lines, func(current line) bool {
+			return current.text == configuredComment || current.text == overrideComment
+		})
+		if comment < 0 || comment+1 == len(lines) {
+			continue
+		}
+		key, value, _, ok := assignment(lines[comment+1].text)
+		if !ok || !variableName.MatchString(key) || !strings.Contains(value, "/signal/v1/connection/") {
+			continue
+		}
+		if lines[comment].text == configuredComment && frameworkName(key) {
+			return "", nil
+		}
+		return key, nil
+	}
+	return "", nil
 }
 
 // line is one line of an env file. ending is "\n", "\r\n", or "" for a last
@@ -165,7 +225,8 @@ func Write(path string, connection Connection, signalRelayURL string) (deprecate
 			end = valueEnd(lines, index, value)
 		}
 		isDeprecated := isAssignment && connection.Deprecated != "" && key == connection.Deprecated
-		owned := lines[index].text == configuredComment || lines[index].text == unconfiguredComment || (isAssignment && key == variable) || isDeprecated
+		isComment := slices.Contains([]string{configuredComment, overrideComment, unconfiguredComment}, lines[index].text)
+		owned := isComment || (isAssignment && key == variable) || isDeprecated
 		if !owned {
 			output = append(output, lines[index:end+1]...)
 			index = end
@@ -191,7 +252,11 @@ func Write(path string, connection Connection, signalRelayURL string) (deprecate
 		if exported {
 			prefix = "export "
 		}
-		replacement = []line{{configuredComment, newline}, {prefix + variable + "=" + signalRelayURL, newline}}
+		comment := configuredComment
+		if connection.Deprecated == "" && frameworkName(variable) {
+			comment = overrideComment
+		}
+		replacement = []line{{comment, newline}, {prefix + variable + "=" + signalRelayURL, newline}}
 		if deprecated {
 			prefix = ""
 			if deprecatedExported {

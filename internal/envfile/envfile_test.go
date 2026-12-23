@@ -42,6 +42,77 @@ func TestVariableFollowsTheFrameworkInPackageJSON(t *testing.T) {
 	}
 }
 
+// TestDetectKeepsACustomVariable proves that Detect finds the variable of an
+// earlier override in the block that Write made. A framework variable still
+// follows package.json, and Detect never takes a variable that holds something
+// else, because Write replaces its value.
+func TestDetectKeepsACustomVariable(t *testing.T) {
+	for _, test := range []struct {
+		name, file, contents string
+		want                 Connection
+	}{
+		{"sandbox file", ".env.local", "KEEP=1\n" + configuredComment + "\nCHAT_RELAY=" + signalRelayURL + "\n", Connection{"", "CHAT_RELAY", ""}},
+		{"production file", ".env.production.local", configuredComment + "\r\nexport CHAT_RELAY=" + signalRelayURL + "\r\n", Connection{"", "CHAT_RELAY", ""}},
+		{"variable of an earlier framework", ".env.local", configuredComment + "\nVITE_OPEN_E2EE_SIGNAL_RELAY_URL=" + signalRelayURL + "\n", nextConnection},
+		{"other variable after the comment", ".env.local", configuredComment + "\nDATABASE_URL=postgres://localhost/app\n", nextConnection},
+		{"connection that the CLI did not write", ".env.local", "CHAT_RELAY=" + signalRelayURL + "\n", nextConnection},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			directory := t.TempDir()
+			for file, contents := range map[string]string{"package.json": `{"dependencies":{"next":"16.0.0"}}`, test.file: test.contents} {
+				if err := os.WriteFile(filepath.Join(directory, file), []byte(contents), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := Detect(directory, "")
+			if err != nil || got != test.want {
+				t.Fatalf("Detect = %#v, %v; want %#v", got, err, test.want)
+			}
+		})
+	}
+}
+
+// TestDetectKeepsAnOverrideWithAFrameworkName proves that a later Detect tells
+// the framework name that a person chose from the one that package.json chose.
+// Only the second follows the app to another framework.
+func TestDetectKeepsAnOverrideWithAFrameworkName(t *testing.T) {
+	const vite = "VITE_OPEN_E2EE_SIGNAL_RELAY_URL"
+	expo := Connection{"Expo", "EXPO_PUBLIC_OPEN_E2EE_SIGNAL_RELAY_URL", "EXPO_PUBLIC_OPEN_E2EE_RELAY_URL"}
+	for _, test := range []struct {
+		name      string
+		overrides []string
+		want      Connection
+	}{
+		{"no override", []string{""}, expo},
+		{"name of another framework", []string{vite, ""}, Connection{Variable: vite}},
+		{"deprecated name", []string{"OPEN_E2EE_RELAY_URL"}, Connection{Variable: "OPEN_E2EE_RELAY_URL"}},
+		{"back to the name of the app", []string{vite, nextConnection.Variable}, expo},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			directory := t.TempDir()
+			manifest := func(dependency string) {
+				if err := os.WriteFile(filepath.Join(directory, "package.json"), []byte(`{"dependencies":{"`+dependency+`":"1.0.0"}}`), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			manifest("next")
+			for _, override := range test.overrides {
+				connection, err := Detect(directory, override)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := Write(filepath.Join(directory, ".env.local"), connection, signalRelayURL); err != nil {
+					t.Fatal(err)
+				}
+			}
+			manifest("expo")
+			if got, err := Detect(directory, ""); err != nil || got != test.want {
+				t.Fatalf("Detect = %#v, %v; want %#v", got, err, test.want)
+			}
+		})
+	}
+}
+
 func TestDetectRefusesAnInvalidManifestOrOverride(t *testing.T) {
 	directory := t.TempDir()
 	if err := os.WriteFile(filepath.Join(directory, "package.json"), []byte(`{"dependencies":`), 0o644); err != nil {
@@ -84,7 +155,7 @@ func TestWriteKeepsOtherLines(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			expectWrite(t, path, "NEXT_PUBLIC_OPEN_E2EE_SIGNAL_RELAY_URL", signalRelayURL, test.after)
+			expectConnectionWrite(t, path, nextConnection, signalRelayURL, test.after, false)
 		})
 	}
 }
@@ -101,13 +172,13 @@ func TestWriteReplacesOnlyTheSignalProtocolRelayVariable(t *testing.T) {
 	if err := os.WriteFile(path, []byte(before), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	expectWrite(t, path, "NEXT_PUBLIC_OPEN_E2EE_SIGNAL_RELAY_URL", signalRelayURL,
+	expectConnectionWrite(t, path, nextConnection, signalRelayURL,
 		"OPEN_E2EE_SIGNAL_RELAY_URL=https://server.example\n"+
 			"NEXT_PUBLIC_OPEN_E2EE_SIGNAL_RELAY_URL_BACKUP=https://backup.example\n"+
 			"# NEXT_PUBLIC_OPEN_E2EE_SIGNAL_RELAY_URL=https://commented.example\n"+
 			configuredComment+"\n"+
 			"NEXT_PUBLIC_OPEN_E2EE_SIGNAL_RELAY_URL="+signalRelayURL+"\n"+
-			"KEEP=1\n")
+			"KEEP=1\n", false)
 }
 
 // A quoted value of the target variable is replaced whole, also when it spans

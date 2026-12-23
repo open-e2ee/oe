@@ -151,8 +151,8 @@ func TestDoctorReportsSafeConnectionOriginAndRefusesProjectDrift(t *testing.T) {
 	}
 	store := credential.NewMemory()
 	storeCredential(t, store, "project:read")
-	api := &fakeAPI{getProject: func(context.Context, control.CredentialRequest, string) (control.Project, error) {
-		return control.Project{Slug: "doctor-chat", Sandbox: projectEnvironment(sandboxSignalProtocolRelayURL, "1")}, nil
+	api := &fakeAPI{activation: func(context.Context, control.CredentialRequest, string) (control.Activation, error) {
+		return control.Activation{SignalProtocolRelayURL: sandboxSignalProtocolRelayURL, RecoveryGeneration: 1}, nil
 	}}
 	httpClient := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if request.URL.String() != sandboxSignalProtocolRelayURL {
@@ -165,8 +165,8 @@ func TestDoctorReportsSafeConnectionOriginAndRefusesProjectDrift(t *testing.T) {
 	if exit != 0 || !strings.Contains(stdout.String(), `"relayOrigin":"https://sandbox.relay.open-e2ee.dev"`) || strings.Contains(stdout.String(), "pk_sandbox_public") {
 		t.Fatalf("doctor did not report only the safe origin: %s", stdout.String())
 	}
-	api.getProject = func(context.Context, control.CredentialRequest, string) (control.Project, error) {
-		return control.Project{Slug: "doctor-chat", Sandbox: projectEnvironment("https://sandbox.relay.open-e2ee.dev/signal/v1/connection/another-project", "1")}, nil
+	api.activation = func(context.Context, control.CredentialRequest, string) (control.Activation, error) {
+		return control.Activation{SignalProtocolRelayURL: "https://sandbox.relay.open-e2ee.dev/signal/v1/connection/another-project", RecoveryGeneration: 1}, nil
 	}
 	stdout.Reset()
 	exit = Run(context.Background(), []string{"--env", "sandbox", "--json", "doctor"}, Dependencies{API: api, HTTP: httpClient, Store: store, Out: &stdout, Err: &bytes.Buffer{}, WorkingDir: directory})

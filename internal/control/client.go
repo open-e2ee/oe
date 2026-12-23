@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -364,12 +365,6 @@ func (c *Client) BootstrapSandbox(ctx context.Context, credential CredentialRequ
 	return response, err
 }
 
-func (c *Client) Activation(ctx context.Context, credential CredentialRequest, project string) (Activation, error) {
-	var response Activation
-	err := c.do(ctx, http.MethodGet, projectPath(project, "activation"), credential, nil, &response)
-	return response, err
-}
-
 func (c *Client) Plan(ctx context.Context, credential CredentialRequest, request PlanRequest) (Plan, error) {
 	var response Plan
 	err := c.do(ctx, http.MethodPost, projectPath(request.ProjectSlug, "deploys/plan"), credential, request, &response)
@@ -534,7 +529,7 @@ func (c *Client) do(ctx context.Context, method, endpoint string, credential Cre
 	if err != nil {
 		return err
 	}
-	retryable := method != http.MethodPost || credential.OperationID != "" || credential.Replayable
+	retryable := !credential.SingleAttempt && (method != http.MethodPost || credential.OperationID != "" || credential.Replayable)
 	for attempt := 0; attempt < 3; attempt++ {
 		requestURL := *c.baseURL
 		endpointPath, rawQuery, _ := strings.Cut(endpoint, "?")
@@ -646,6 +641,20 @@ func (e *APIError) Error() string { return e.Message }
 
 func (e *APIError) retryable() bool {
 	return e.Status == http.StatusTooManyRequests || e.Status >= 500
+}
+
+// IsTransient reports whether a later repeat of the same read can succeed: the
+// control API or the authentication service was unreachable, busy, or failing,
+// or the connection ended during the response.
+func IsTransient(err error) bool {
+	if refusal, ok := errors.AsType[*APIError](err); ok {
+		return refusal.retryable()
+	}
+	if failure, ok := errors.AsType[*oauthRequestError](err); ok {
+		return failure.transient
+	}
+	_, network := errors.AsType[net.Error](err)
+	return network || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 func (e apiError) vercelProtectionEnvelope() bool {

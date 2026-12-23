@@ -41,8 +41,8 @@ func TestBuiltBinaryCreatesAProjectAndPassesDoctor(t *testing.T) {
 	mux.HandleFunc("GET /v1/health", func(response http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(response, `{"status":"ok"}`)
 	})
-	mux.HandleFunc("GET /v1/projects/loaded-chat", func(response http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintf(response, `{"slug":"loaded-chat","writer":"config","sandbox":{"relayUrl":%q,"revision":"1"}}`, signalRelayURL)
+	mux.HandleFunc("GET /v1/projects/loaded-chat/activation", func(response http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(response, `{"firstDevice":false,"firstAcknowledged":false,"signalRelayUrl":%q,"recoveryGeneration":1}`, signalRelayURL)
 	})
 	mux.HandleFunc("GET /signal/v1/connection/pk_sandbox_public", func(response http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(response, `{"schemaVersion":1}`)

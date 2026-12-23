@@ -137,6 +137,8 @@ message. Only an acknowledgment that comes after the wait starts counts.
 | `TERMS_PERMISSION_REQUIRED`          | This account cannot accept the terms. Tell the person that an administrator of the organization must accept them.                                                                                                                                   |
 | `FIRST_MESSAGE_TIMED_OUT`            | No message was acknowledged before `--timeout`. Tell the person to send a message from the app, then run `next`.                                                                                                                                    |
 | `FIRST_MESSAGE_ALREADY_ACKNOWLEDGED` | The first message of the project was acknowledged before the wait started, so the wait cannot see a new one. Run `next`, which checks the Relay connection.                                                                                         |
+| `FIRST_MESSAGE_STATE_UNKNOWN`        | The control API does not know if a message was acknowledged before the wait. Run `next` later.                                                                                                                                                      |
+| `FIRST_MESSAGE_WAIT_INVALIDATED`     | The Sandbox was reset, the organization changed, or the local config or connection changed during the wait. Run `next`, then start the wait again.                                                                                                  |
 
 ## Agent skills
 

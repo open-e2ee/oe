@@ -149,8 +149,8 @@ func TestDoctorKeepsTheOldCodeInLegacyCode(t *testing.T) {
 	}
 	store := credential.NewMemory()
 	storeCredential(t, store, "project:read")
-	api := &fakeAPI{getProject: func(context.Context, control.CredentialRequest, string) (control.Project, error) {
-		return control.Project{Slug: "legacy-chat", Writer: "config", Sandbox: projectEnvironment(sandboxSignalProtocolRelayURL, "1")}, nil
+	api := &fakeAPI{activation: func(context.Context, control.CredentialRequest, string) (control.Activation, error) {
+		return control.Activation{SignalProtocolRelayURL: sandboxSignalProtocolRelayURL, RecoveryGeneration: 1}, nil
 	}}
 	exit, stdout, _ = run(t, Dependencies{API: api, Store: store, WorkingDir: directory}, "--json", "--env", "sandbox", "doctor")
 	if failure := decodeEvent(t, []byte(stdout)); exit != exitFailure || failure.Code != "SIGNAL_RELAY_CONNECTION_STALE" ||
