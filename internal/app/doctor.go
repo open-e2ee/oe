@@ -313,6 +313,16 @@ func (r *runner) waitForFirstMessage(ctx context.Context, access credential.Cred
 		case state.RecoveryGeneration != baseline.RecoveryGeneration:
 			return waitInvalidated("the Sandbox was recovered to a new generation")
 		case hasFirstMessage(state):
+			// The request ran with the earlier session. Check only local state
+			// before reporting success, without refreshing or calling the API.
+			profile, err := credential.Profile(r.controlURL)
+			if err != nil {
+				return err
+			}
+			latest, err := credential.Resolve(r.store, profile, r.getenv)
+			if err != nil || sessionClaimsOf(latest.AccessToken).Organization != organization {
+				return waitInvalidated("the session changed while checking the acknowledgment")
+			}
 			if err := waitCtx.Err(); err != nil {
 				return firstMessageTimeout(ctx, waitCtx, timeout, err, nil)
 			}

@@ -113,15 +113,11 @@ func Detect(directory, override string) (Connection, error) {
 		return Connection{}, fmt.Errorf("%s holds the Relay connection in %s, and %s holds it in %s; choose one variable with oe link --env-var NAME",
 			sandboxFile, sandbox.variable, productionFile, production.variable)
 	}
-	kept, marked, other, block := sandbox.variable, sandboxFile, productionFile, production
+	kept := sandbox.variable
 	if kept == "" {
-		kept, marked, other, block = production.variable, productionFile, sandboxFile, sandbox
+		kept = production.variable
 	}
-	if block.variable == "" && block.holdsOther(kept) {
-		return Connection{}, fmt.Errorf("%s holds the Relay connection in %s, but %s sets %s to something else; choose another variable with oe link --env-var NAME",
-			marked, kept, other, kept)
-	}
-	return Connection{Variable: kept}, nil
+	return inferredOverride(kept, sandbox, production)
 }
 
 // DetectSandbox chooses the variable of .env.local for a command that writes no
@@ -133,9 +129,19 @@ func DetectSandbox(directory string) (Connection, error) {
 		return Connection{}, err
 	}
 	if sandbox.override {
-		return Connection{Variable: sandbox.variable}, nil
+		return inferredOverride(sandbox.variable, sandbox)
 	}
 	return manifestConnection(directory)
+}
+
+// Write replaces every assignment, including duplicates in a marked file.
+func inferredOverride(variable string, files ...envBlock) (Connection, error) {
+	for _, file := range files {
+		if file.holdsOther(variable) {
+			return Connection{}, fmt.Errorf("%s also holds an unrelated setting. Choose another variable with oe link --env-var NAME", variable)
+		}
+	}
+	return Connection{Variable: variable}, nil
 }
 
 // manifestConnection chooses the variable from the dependencies and

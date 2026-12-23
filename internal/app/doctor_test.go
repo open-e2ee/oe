@@ -590,9 +590,8 @@ func TestDoctorWaitChecksTheConnectionOfAnOlderConsole(t *testing.T) {
 	}
 }
 
-// TestDoctorWaitStopsWhenTheSessionChangesOrganization proves that oe org
-// switch in another terminal ends the wait before it reads the project of the
-// other organization.
+// A switch before a poll stops that request. A switch during the last
+// request discards the acknowledgment from the old Organization.
 func TestDoctorWaitStopsWhenTheSessionChangesOrganization(t *testing.T) {
 	store := credential.NewMemory()
 	profile, err := credential.Profile(defaultControlURL)
@@ -604,19 +603,32 @@ func TestDoctorWaitStopsWhenTheSessionChangesOrganization(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	signIn("org_alpha")
-	console := &activationConsole{answer: func(read int) (int, string) {
-		if read == 1 {
-			return http.StatusOK, currentActivation(noEvidence, 1)
-		}
-		return http.StatusOK, currentActivation(acknowledged, 1)
-	}}
-	exit, events, stdout := console.doctor(t, Dependencies{Store: store, Sleep: func(context.Context, time.Duration) error {
-		signIn("org_beta")
-		return nil
-	}}, "--wait")
-	if last := events[len(events)-1]; exit != exitFailure || last.Code != "FIRST_MESSAGE_WAIT_INVALIDATED" || last.Next != "oe doctor" || console.reads != 1 {
-		t.Fatalf("the wait gave exit=%d reads=%d %s", exit, console.reads, stdout)
+	for _, phase := range []string{"before", "during"} {
+		t.Run(phase, func(t *testing.T) {
+			signIn("org_alpha")
+			console := &activationConsole{answer: func(read int) (int, string) {
+				if read == 1 {
+					return http.StatusOK, currentActivation(noEvidence, 1)
+				}
+				if phase == "during" {
+					signIn("org_beta")
+				}
+				return http.StatusOK, currentActivation(acknowledged, 1)
+			}}
+			exit, events, stdout := console.doctor(t, Dependencies{Store: store, Sleep: func(context.Context, time.Duration) error {
+				if phase == "before" {
+					signIn("org_beta")
+				}
+				return nil
+			}}, "--wait")
+			wantReads := 1
+			if phase == "during" {
+				wantReads = 2
+			}
+			if last := events[len(events)-1]; exit != exitFailure || last.Code != "FIRST_MESSAGE_WAIT_INVALIDATED" || last.Next != "oe doctor" || console.reads != wantReads {
+				t.Fatalf("the wait gave exit=%d reads=%d %s", exit, console.reads, stdout)
+			}
+		})
 	}
 }
 

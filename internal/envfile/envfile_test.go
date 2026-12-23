@@ -137,6 +137,8 @@ func TestDetectComparesBothFiles(t *testing.T) {
 		{"two overrides", override, block(configuredComment, "OTHER_RELAY"), Connection{}, chat},
 		{"framework in the sandbox file", framework, override, Connection{}, nextConnection},
 		{"framework in the production file", override, framework, Connection{}, chat},
+		{"extra assignment after the override", override + "CHAT_RELAY=unrelated\n", override, Connection{}, Connection{}},
+		{"extra assignment in Production", override, "CHAT_RELAY=unrelated\n" + override, Connection{}, chat},
 		{"one override in both files", override, override, chat, chat},
 		{"placeholder", "CHAT_RELAY=\n", override, chat, nextConnection},
 		{"connection with no comment", override, "CHAT_RELAY=" + signalRelayURL + "\n", chat, chat},
@@ -152,7 +154,7 @@ func TestDetectComparesBothFiles(t *testing.T) {
 			if got, err := Detect(directory, ""); got != test.want || (err != nil) != (test.want == Connection{}) {
 				t.Errorf("Detect = %#v, %v; want %#v", got, err, test.want)
 			}
-			if got, err := DetectSandbox(directory); err != nil || got != test.wantSandbox {
+			if got, err := DetectSandbox(directory); got != test.wantSandbox || (err != nil) != (test.wantSandbox == Connection{}) {
 				t.Errorf("DetectSandbox = %#v, %v; want %#v", got, err, test.wantSandbox)
 			}
 		})
