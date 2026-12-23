@@ -118,31 +118,52 @@ func (s *brokenStore) Get(profile string) (Credential, error) {
 	return s.Memory.Get(profile)
 }
 
-func TestLoginAndAnUnreadableEntry(t *testing.T) {
-	for name, brokenAtStart := range map[string]bool{"unreadable from the start": true, "unreadable at the end only": false} {
-		t.Run(name, func(t *testing.T) {
-			store := &brokenStore{Memory: NewMemory(), broken: brokenAtStart}
-			if err := store.Set(lockedProfile, Credential{AccessToken: "access-old"}); err != nil {
-				t.Fatal(err)
-			}
-			sessions, _ := isolatedSessions(t, store)
-			login, err := sessions.BeginLogin(t.Context(), lockedProfile)
-			if err != nil {
-				t.Fatal(err)
-			}
+func TestLoginPreservesAnUnreadableSession(t *testing.T) {
+	for _, atStart := range []bool{true, false} {
+		store := &brokenStore{Memory: NewMemory(), broken: atStart}
+		sessions, _ := isolatedSessions(t, store)
+		login, err := sessions.BeginLogin(t.Context(), lockedProfile)
+		if err != nil && !atStart {
+			t.Fatal(err)
+		}
+		// A second terminal writes a new value while this one has lost read access.
+		if setErr := store.Set(lockedProfile, Credential{AccessToken: "new-login"}); setErr != nil {
+			t.Fatal(setErr)
+		}
+		if err == nil {
 			store.broken = true
-			_, err = sessions.CommitLogin(t.Context(), lockedProfile, login, Credential{AccessToken: "access-new"})
-			if replaced := err == nil; replaced != brokenAtStart {
-				t.Errorf("the login returned %v", err)
-			}
-			store.broken = false
-			want := "access-old"
-			if brokenAtStart {
-				want = "access-new"
-			}
-			if stored, err := store.Get(lockedProfile); err != nil || stored.AccessToken != want {
-				t.Errorf("the store holds %q, %v, want %q", stored.AccessToken, err, want)
-			}
-		})
+			_, err = sessions.CommitLogin(t.Context(), lockedProfile, login, Credential{AccessToken: "late-login"})
+		}
+		if err == nil {
+			t.Error("login ignored an unreadable session")
+		}
+		if stored, err := store.Memory.Get(lockedProfile); err != nil || stored.AccessToken != "new-login" {
+			t.Error("the late login replaced another session")
+		}
+	}
+}
+
+func TestLogoutRequiresCoordination(t *testing.T) {
+	store := NewMemory()
+	sessions, _ := isolatedSessions(t, store)
+	if err := store.Set(lockedProfile, Credential{AccessToken: "new-login"}); err != nil {
+		t.Fatal(err)
+	}
+	// Use a file where oe needs a directory. This works for root too.
+	directory, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "open-e2ee"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessions.Logout(t.Context(), lockedProfile); !errors.Is(err, ErrSessionLock) {
+		t.Errorf("missing lock error: %v", err)
+	}
+	if stored, err := store.Get(lockedProfile); err != nil || stored.AccessToken != "new-login" {
+		t.Error("a failed logout modified the keychain")
 	}
 }

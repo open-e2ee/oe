@@ -1,16 +1,16 @@
 package app
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -135,6 +135,26 @@ func switchAPI(organization string, during func()) *fakeAPI {
 	}
 }
 
+func TestRefreshCannotRedirectACommand(t *testing.T) {
+	s := newTerminals(t)
+	s.expiring(30 * time.Second)
+	exit, result := s.run(&fakeAPI{
+		refreshAuthorization: func(context.Context, string, string) (control.Token, error) {
+			return token("org_beta", "refresh-changed"), nil
+		},
+		listProjects: func(context.Context, control.CredentialRequest) ([]control.ProjectSummary, error) {
+			t.Error("the command used a different Organization")
+			return nil, nil
+		},
+	}, nil, "project", "list")
+	if exit != exitFailure || result.Code != "SESSION_CHANGED" || result.Next != "oe auth status" {
+		t.Errorf("missing session change: exit=%d %s", exit, result.Code)
+	}
+	if s.stored().RefreshToken == "refresh-old" {
+		t.Error("the spent refresh token is still stored")
+	}
+}
+
 // A refresh, a refused refresh and a switch each end after another terminal
 // changed the session. The change stays, and the command uses no session.
 func TestLateRefreshKeepsTheSessionOfAnotherTerminal(t *testing.T) {
@@ -246,18 +266,6 @@ func TestLateLoginKeepsTheChangeOfAnotherTerminal(t *testing.T) {
 	}
 }
 
-// notifyingStore calls read after each read of the session.
-type notifyingStore struct {
-	credential.Store
-	read func()
-}
-
-func (s notifyingStore) Get(profile string) (credential.Credential, error) {
-	value, err := s.Store.Get(profile)
-	s.read()
-	return value, err
-}
-
 // A command that needs a refresh while a switch is open waits for it. It then
 // stops, because the session is no longer the one that it started with. A
 // cancelled command stops its wait.
@@ -270,7 +278,7 @@ func TestRefreshWaitsForAnOpenSwitch(t *testing.T) {
 			defer cancel()
 			waiting := make(chan struct{})
 			finish := make(chan struct{})
-			reads := 0
+			read := sync.OnceFunc(func() { close(waiting) })
 			var stdout strings.Builder
 			second := make(chan int, 1)
 			start := func() {
@@ -285,15 +293,10 @@ func TestRefreshWaitsForAnOpenSwitch(t *testing.T) {
 							return nil, nil
 						},
 					},
-					// The first read is the protection bypass, and the second is
-					// the session that the command then refreshes.
-					Store: notifyingStore{Store: shared.store, read: func() {
-						if reads++; reads == 2 {
-							close(waiting)
-						}
-					}},
+					Store:  shared.store,
 					Getenv: environment(nil), WorkingDir: t.TempDir(), Out: &stdout, Err: &strings.Builder{},
-					Now: func() time.Time { return time.Now().Add(time.Hour) },
+					// The command asks for the time to judge the session that it read.
+					Now: func() time.Time { read(); return time.Now().Add(time.Hour) },
 				})
 			}
 			first := make(chan int, 1)
@@ -356,164 +359,120 @@ func TestUpgradeWaitStopsWhenTheSessionChanges(t *testing.T) {
 	}
 }
 
-// sessionServerVariable makes the test binary run as one oe process of
-// TestTwoProcessesSendOneRefreshToken.
-const sessionServerVariable = "OE_TEST_SESSION_SERVER"
+// sessionFileVariable makes the test binary run as one oe process of
+// TestTwoProcessesSendOneRefreshToken. It names the shared credential file.
+const sessionFileVariable = "OE_TEST_SESSION_FILE"
 
 // Two processes in two directories find the same expired session. Only one
 // sends the refresh token, and both continue with its new session.
 func TestTwoProcessesSendOneRefreshToken(t *testing.T) {
-	if server := os.Getenv(sessionServerVariable); server != "" {
-		os.Exit(runSessionProcess(server))
+	if file := os.Getenv(sessionFileVariable); file != "" {
+		os.Exit(runSessionProcess(fileStore(file)))
 	}
 	shared := newTerminals(t)
 	shared.expiring(-time.Minute)
-	var mu sync.Mutex
-	reads := map[string]int{}
-	var sent []string
-	both := make(chan struct{})
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /session/{process}", func(w http.ResponseWriter, r *http.Request) {
-		value, err := shared.store.Get(shared.profile)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusNotFound)
-			return
-		}
-		mu.Lock()
-		process := r.PathValue("process")
-		reads[process]++
-		if reads[process] == 2 && len(reads) == 2 && reads["one"] >= 2 && reads["two"] >= 2 {
-			close(both)
-		}
-		mu.Unlock()
-		_ = json.NewEncoder(w).Encode(value)
-	})
-	mux.HandleFunc("PUT /session/{process}", func(_ http.ResponseWriter, r *http.Request) {
-		var value credential.Credential
-		if err := json.NewDecoder(r.Body).Decode(&value); err != nil {
-			t.Error(err)
-		}
-		_ = shared.store.Set(shared.profile, value)
-	})
-	mux.HandleFunc("DELETE /session/{process}", func(http.ResponseWriter, *http.Request) {
-		_ = shared.store.Delete(shared.profile)
-	})
-	// Each refresh waits until both processes hold the expired session. The
-	// service accepts a refresh token once.
-	mux.HandleFunc("POST /refresh/{token}", func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-both:
-		case <-time.After(20 * time.Second):
-			t.Error("the second process did not read the session")
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		used := slices.Contains(sent, r.PathValue("token"))
-		sent = append(sent, r.PathValue("token"))
-		if used {
-			http.Error(w, "invalid_grant", http.StatusBadRequest)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(token("org_alpha", "refresh-rotated"))
-	})
-	server := httptest.NewServer(mux)
-	defer server.Close()
+	store := fileStore(filepath.Join(t.TempDir(), "session.json"))
+	if err := store.Set(shared.profile, shared.stored()); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	outputs := make(chan string, 2)
-	for _, process := range []string{"one", "two"} {
+	var commands [2]*exec.Cmd
+	var inputs [2]io.WriteCloser
+	var outputs [2]*bufio.Reader
+	for i := range commands {
 		command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTwoProcessesSendOneRefreshToken$")
-		command.Dir = t.TempDir()
-		command.Env = append(os.Environ(), sessionServerVariable+"="+server.URL, "OE_TEST_SESSION_PROCESS="+process)
-		go func() {
-			output, err := command.CombinedOutput()
-			if err != nil {
-				outputs <- fmt.Sprintf("%s: %v %s", process, err, output)
-				return
-			}
-			outputs <- ""
-		}()
+		command.Dir, command.Stderr = t.TempDir(), t.Output()
+		command.Env = append(os.Environ(), sessionFileVariable+"="+string(store))
+		input, inputErr := command.StdinPipe()
+		output, outputErr := command.StdoutPipe()
+		if err := errors.Join(inputErr, outputErr, command.Start()); err != nil {
+			t.Fatal(err)
+		}
+		commands[i], inputs[i], outputs[i] = command, input, bufio.NewReader(output)
 	}
-	for range 2 {
-		if failure := <-outputs; failure != "" {
-			t.Error(failure)
+	expect := func(i int, steps ...string) {
+		t.Helper()
+		for _, step := range steps {
+			if line, err := outputs[i].ReadString('\n'); line != step+"\n" {
+				t.Errorf("process %d reported %q, want %q: %v", i, line, step, err)
+			}
 		}
 	}
-	if !slices.Equal(sent, []string{"refresh-old"}) {
-		t.Errorf("the processes sent the refresh tokens %q", sent)
+	expect(0, "read")
+	expect(1, "read")
+	_, _ = fmt.Fprintln(inputs[0])
+	expect(0, "refreshing", "sent refresh-old")
+	// The refresh of the first process stays open until the second one goes on.
+	_, _ = fmt.Fprintln(inputs[1])
+	expect(1, "refreshing")
+	var rest [2]string
+	for i, command := range commands {
+		_ = inputs[i].Close()
+		output, readErr := io.ReadAll(outputs[i])
+		if err := errors.Join(readErr, command.Wait()); err != nil {
+			t.Errorf("process %d failed: %v", i, err)
+		}
+		rest[i] = string(output)
 	}
-	if got := shared.stored(); got.RefreshToken != "refresh-rotated" || got.ProtectionBypass != "bypass-old" {
-		t.Errorf("the stored session is %+v", got)
+	got, err := store.Get(shared.profile)
+	if err != nil || got.RefreshToken != "refresh-rotated" || got.ProtectionBypass != "bypass-old" {
+		t.Errorf("the refreshed session is not stored: %v", err)
+	}
+	if used := "used " + got.AccessToken + "\n"; rest != [2]string{used, used} {
+		t.Errorf("the processes ended with %q, want %q from each", rest, used)
 	}
 }
 
-// runSessionProcess is oe project list in a child process whose store and
-// refresh are on server.
-func runSessionProcess(server string) int {
+// runSessionProcess is oe project list in a child process. It reports each step
+// on standard output, and waits for standard input after "read" and "sent".
+func runSessionProcess(store fileStore) int {
+	input := bufio.NewReader(os.Stdin)
+	pause := func(step string) {
+		fmt.Println(step)
+		_, _ = input.ReadString('\n')
+	}
+	// The command asks for the time to judge the session that it read.
+	read := sync.OnceFunc(func() { pause("read"); fmt.Println("refreshing") })
 	return Run(context.Background(), []string{"--json", "--agent=no", "project", "list"}, Dependencies{
-		Store:  serverStore(server + "/session/" + os.Getenv("OE_TEST_SESSION_PROCESS")),
-		Getenv: func(string) string { return "" },
+		Store: store, Getenv: environment(nil), Out: os.Stderr,
+		Now: func() time.Time { read(); return time.Now() },
 		API: &fakeAPI{
-			refreshAuthorization: func(ctx context.Context, refreshToken, _ string) (control.Token, error) {
-				request, err := http.NewRequestWithContext(ctx, http.MethodPost, server+"/refresh/"+refreshToken, nil)
-				if err != nil {
-					return control.Token{}, err
-				}
-				response, err := http.DefaultClient.Do(request)
-				if err != nil {
-					return control.Token{}, err
-				}
-				defer response.Body.Close()
-				if response.StatusCode != http.StatusOK {
-					return control.Token{}, control.ErrSessionExpired
-				}
-				var value control.Token
-				return value, json.NewDecoder(response.Body).Decode(&value)
+			refreshAuthorization: func(_ context.Context, refreshToken, _ string) (control.Token, error) {
+				pause("sent " + refreshToken)
+				value := token("org_alpha", "refresh-rotated")
+				value.AccessToken += fmt.Sprint(os.Getpid())
+				return value, nil
 			},
-			listProjects: func(context.Context, control.CredentialRequest) ([]control.ProjectSummary, error) { return nil, nil },
+			listProjects: func(_ context.Context, request control.CredentialRequest) ([]control.ProjectSummary, error) {
+				fmt.Println("used " + request.AccessToken)
+				return nil, nil
+			},
 		},
 	})
 }
 
-// serverStore is a credential store at one URL.
-type serverStore string
+// fileStore is a credential store in one file that processes share.
+type fileStore string
 
-func (s serverStore) Get(string) (credential.Credential, error) {
-	response, err := http.Get(string(s))
-	if err != nil {
-		return credential.Credential{}, err
+func (s fileStore) Get(string) (credential.Credential, error) {
+	value := credential.Credential{Source: "keychain"}
+	data, err := os.ReadFile(string(s))
+	if err == nil {
+		err = json.Unmarshal(data, &value)
 	}
-	defer response.Body.Close()
-	if response.StatusCode == http.StatusNotFound {
-		return credential.Credential{}, credential.ErrNotFound
-	}
-	var value credential.Credential
-	err = json.NewDecoder(response.Body).Decode(&value)
-	value.Source = "keychain"
 	return value, err
 }
 
-func (s serverStore) Set(_ string, value credential.Credential) error {
-	body, err := json.Marshal(value)
+func (s fileStore) Set(_ string, value credential.Credential) error {
+	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	return s.send(http.MethodPut, string(body))
+	return os.WriteFile(string(s), data, 0o600)
 }
 
-func (s serverStore) Delete(string) error { return s.send(http.MethodDelete, "") }
-
-func (s serverStore) send(method, body string) error {
-	request, err := http.NewRequest(method, string(s), strings.NewReader(body))
-	if err != nil {
-		return err
-	}
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		return err
-	}
-	return response.Body.Close()
-}
+func (s fileStore) Delete(string) error { return os.Remove(string(s)) }
 
 // A session that needs no refresh, and a token from the environment, use no
 // file. The store and the network see one read and one request.

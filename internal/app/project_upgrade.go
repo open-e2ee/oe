@@ -157,10 +157,10 @@ func (r *runner) projectUpgrade(ctx context.Context, args []string) error {
 	}
 	access, err := r.access(ctx, "project:read", false)
 	if err != nil {
-		return err
+		return r.upgradeFailure(err, options, r.planPage(control.ProjectPlans{}, options.plan))
 	}
 	if _, err := r.getProject(ctx, access, options.project); err != nil {
-		return err
+		return r.upgradeFailure(err, options, r.planPage(control.ProjectPlans{}, options.plan))
 	}
 	request := control.CredentialRequest{AccessToken: access.AccessToken}
 	plans, err := r.api.ProjectPlans(ctx, request, options.project)

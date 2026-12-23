@@ -414,7 +414,9 @@ login, or an organization switch stays in effect when an older command ends
 later. The older command stores nothing and stops with `SESSION_CHANGED`, exit
 1, and `next` is `oe auth status`. Check the session before you run the
 command again, because it can be in another organization. `SESSION_BUSY`, exit
-6, means that another command held the session lock for 30 seconds.
+6, means that another command held the session lock for 30 seconds. If you
+see `SESSION_LOCK_FAILED`, exit 1, check that your user configuration
+directory is writable. Neither lock failure changes the stored session.
 
 The organization accepts the terms once. When `data.terms` is `required`, show
 the person the URL of each document in `data.documents`, and run

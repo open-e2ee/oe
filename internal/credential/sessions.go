@@ -78,6 +78,8 @@ func sameTokens(a, b Credential) bool {
 // A logout or a login can end during exchange. It wins: Rotate discards the
 // result, or the failure, and returns ErrSessionChanged. The result keeps the
 // stored protection bypass, and it keeps the generation unless exchange sets one.
+// Only a transient exchange failure returns a credential alongside the error,
+// after verifying that the same token pair is still current.
 func (s *Sessions) Rotate(ctx context.Context, profile string, held Credential, exchange func(Credential) (Credential, error)) (Credential, error) {
 	release, err := s.lock(ctx, profile, "refresh")
 	if err != nil {
@@ -114,15 +116,20 @@ func (s *Sessions) Rotate(ctx context.Context, profile string, held Credential, 
 		return Credential{}, errors.Join(exchangeErr, err)
 	}
 	if errors.Is(exchangeErr, ErrSessionEnded) {
-		if err := DeleteSession(s.store, profile); err != nil {
-			return Credential{}, fmt.Errorf("remove the expired WorkOS session: %w", err)
-		}
+		return Credential{}, errors.Join(exchangeErr, DeleteSession(s.store, profile))
 	}
 	if exchangeErr != nil {
-		return Credential{}, exchangeErr
+		return stored, exchangeErr
 	}
 	next.ProtectionBypass = stored.ProtectionBypass
 	if next.Generation == "" {
+		// Only an explicit switch may move this command to another organization.
+		// A successful exchange spent the previous token. Keep neither token
+		// pair if the issuer changed a known identity during an ordinary refresh.
+		before, after := ClaimsOf(stored.AccessToken), ClaimsOf(next.AccessToken)
+		if before.User != "" && before.User != after.User || before.Organization != "" && before.Organization != after.Organization {
+			return Credential{}, errors.Join(ErrSessionChanged, DeleteSession(s.store, profile))
+		}
 		next.Generation = stored.Generation
 	}
 	next.Source = "keychain"
@@ -134,14 +141,12 @@ func (s *Sessions) Rotate(ctx context.Context, profile string, held Credential, 
 
 // Login is the state of a profile when a login started.
 type Login struct {
-	logout   string
-	session  Credential
-	readable bool
+	logout  string
+	session Credential
 }
 
 // BeginLogin records the state that CommitLogin compares. It holds no lock
-// after it returns, so a person can approve the login at any time. An entry
-// that the store cannot read does not stop a login, which can replace it.
+// after it returns, so a person can approve the login at any time.
 func (s *Sessions) BeginLogin(ctx context.Context, profile string) (Login, error) {
 	release, err := s.lock(ctx, profile, "write")
 	if err != nil {
@@ -153,7 +158,10 @@ func (s *Sessions) BeginLogin(ctx context.Context, profile string) (Login, error
 		return Login{}, err
 	}
 	session, err := s.store.Get(profile)
-	return Login{logout: logout, session: session, readable: err == nil || errors.Is(err, ErrNotFound)}, nil
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return Login{}, err
+	}
+	return Login{logout: logout, session: session}, nil
 }
 
 // CommitLogin stores value as a new session. It returns ErrSessionChanged
@@ -174,7 +182,7 @@ func (s *Sessions) CommitLogin(ctx context.Context, profile string, login Login,
 		return Credential{}, ErrSessionChanged
 	}
 	stored, err := s.store.Get(profile)
-	if err != nil && !errors.Is(err, ErrNotFound) && login.readable {
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return Credential{}, err
 	}
 	if err == nil && stored.AccessToken != "" && (login.session.AccessToken == "" || !SameSession(login.session, stored)) {
@@ -192,21 +200,21 @@ func (s *Sessions) CommitLogin(ctx context.Context, profile string, login Login,
 
 // Logout removes the session and the protection bypass of profile. It also
 // marks the logout, because a login that started with no session sees no
-// other trace of it. The session goes even when the mark cannot be written.
+// other trace of it. A login reply must not restore a removed session.
 func (s *Sessions) Logout(ctx context.Context, profile string) error {
 	release, err := s.lock(ctx, profile, "write")
-	if errors.Is(err, ErrSessionLock) {
-		return errors.Join(s.store.Delete(profile), err)
-	}
 	if err != nil {
 		return err
 	}
 	defer release()
 	path, err := sessionFile(profile, "logout")
-	if err == nil {
-		err = os.WriteFile(path, []byte(rand.Text()), 0o600)
+	if err != nil {
+		return err
 	}
-	return errors.Join(s.store.Delete(profile), err)
+	if err := os.WriteFile(path, []byte(rand.Text()), 0o600); err != nil {
+		return fmt.Errorf("%w: %w", ErrSessionLock, err)
+	}
+	return s.store.Delete(profile)
 }
 
 // lastLogout identifies the last logout of profile. It is empty before the first.

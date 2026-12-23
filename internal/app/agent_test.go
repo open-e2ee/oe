@@ -36,7 +36,7 @@ func TestMain(m *testing.M) {
 	// The session locks go to the configuration directory of the person, so
 	// every test uses a temporary one. A child process of a test keeps the
 	// directory of its parent.
-	if os.Getenv(sessionServerVariable) != "" {
+	if os.Getenv(sessionFileVariable) != "" {
 		os.Exit(m.Run())
 	}
 	home, err := os.MkdirTemp("", "oe-app-test")

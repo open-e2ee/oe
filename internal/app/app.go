@@ -171,8 +171,7 @@ func Run(ctx context.Context, args []string, dependencies Dependencies) int {
 		protectionBypassSource = "environment"
 	} else {
 		profile, _ := credential.Profile(global.controlURL)
-		// Session resolution reports store errors. Local commands and a fresh
-		// login can still run when the keychain is unavailable.
+		// Session resolution reports store errors. Local commands can still run.
 		if stored, err := dependencies.Store.Get(profile); err == nil {
 			protectionBypass = strings.TrimSpace(stored.ProtectionBypass)
 			if protectionBypass != "" {
@@ -447,6 +446,9 @@ func (r *runner) access(ctx context.Context, scope string, loginWhenMissing bool
 		return credential.Credential{}, err
 	}
 	value, err := credential.Resolve(r.store, profile, r.getenv)
+	if errors.Is(err, credential.ErrNotFound) && r.session.AccessToken != "" {
+		return credential.Credential{}, sessionFailure(credential.ErrSessionChanged)
+	}
 	if errors.Is(err, credential.ErrNotFound) && loginWhenMissing {
 		value, err = r.interactiveLogin(ctx, 5*time.Minute, r.announceProgress)
 	}
@@ -481,12 +483,11 @@ func (r *runner) access(ctx context.Context, scope string, loginWhenMissing bool
 }
 
 // refreshSession renews value, or returns the session that another command
-// renewed first. When the refresh fails or its lock is not free, a session that
-// is still valid stays in use.
+// renewed first. Only a failed exchange with a verified, still valid
+// session can fall back to the current access token.
 func (r *runner) refreshSession(ctx context.Context, profile string, value credential.Credential) (credential.Credential, error) {
 	var refreshErr error
 	refreshed, err := r.sessions.Rotate(ctx, profile, value, func(current credential.Credential) (credential.Credential, error) {
-		value = current
 		if current.RefreshToken == "" || !credentialNeedsRefresh(current, r.now()) {
 			return current, nil
 		}
@@ -509,9 +510,8 @@ func (r *runner) refreshSession(ctx context.Context, profile string, value crede
 	case errors.Is(err, credential.ErrSessionChanged):
 		return credential.Credential{}, sessionFailure(err)
 	}
-	unlocked := errors.Is(err, credential.ErrSessionBusy) || errors.Is(err, credential.ErrSessionLock)
-	if (refreshErr != nil || unlocked) && ctx.Err() == nil && credentialIsCurrentlyValid(value, r.now()) {
-		return value, nil
+	if refreshed.AccessToken != "" && ctx.Err() == nil && credentialIsCurrentlyValid(refreshed, r.now()) {
+		return refreshed, nil
 	}
 	if refreshErr != nil {
 		return credential.Credential{}, fmt.Errorf("refresh the WorkOS session: %w", err)

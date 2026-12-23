@@ -72,7 +72,12 @@ func sessionFailure(err error) error {
 	case errors.Is(err, credential.ErrSessionChanged):
 		return &problem{
 			code: "SESSION_CHANGED", exit: exitFailure, next: "oe auth status", cause: err,
-			message: "another oe command changed the stored session, so this command stopped and kept that change; check the session, then run the command again",
+			message: "the stored session changed. Check the session before running the command again",
+		}
+	case errors.Is(err, credential.ErrSessionLock):
+		return &problem{
+			code: "SESSION_LOCK_FAILED", exit: exitFailure, cause: err,
+			message: "oe could not lock the session. Check that the user configuration directory is writable",
 		}
 	case errors.Is(err, credential.ErrSessionBusy):
 		return &problem{
@@ -183,7 +188,17 @@ const replaceAccessToken = "set OPEN_E2EE_ACCESS_TOKEN to a new token, or unset 
 // each argument that holds a character outside a safe set.
 func commandLine(args []string) string {
 	words := []string{"oe"}
-	for _, argument := range args {
+	for i := 0; i < len(args); i++ {
+		argument := args[i]
+		// A config failure can need a retry before project upgrade has
+		// parsed the project. Never copy a private quote into that retry.
+		name, _, inline := strings.Cut(argument, "=")
+		if name == "--quote" || name == "-quote" {
+			if !inline {
+				i++
+			}
+			continue
+		}
 		if argument != "" && strings.Trim(argument, shellSafe) == "" {
 			words = append(words, argument)
 			continue
