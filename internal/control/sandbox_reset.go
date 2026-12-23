@@ -20,7 +20,7 @@ type SandboxResetResult struct {
 	BillingProjectHandle       string `json:"billingProjectHandle"`
 	Environment                string `json:"environment"`
 	PreviousPublishableKey     string `json:"previousPublishableKey"`
-	PreviousSignalRelayScopeID string `json:"previousSignalRelayScopeId"`
+	PreviousSignalRelayScopeID string `json:"previousScopeId"`
 	PublishableKey             string `json:"publishableKey"`
 	SignalProtocolRelayScopeID string `json:"signalRelayScopeId"`
 	ConnectionURL              string `json:"connectionUrl"`
@@ -42,7 +42,9 @@ func (c *Client) ResetSandbox(ctx context.Context, credential CredentialRequest,
 	if err := c.do(ctx, http.MethodPost, projectPath(project, "sandbox/reset"), credential, request, &result); err != nil {
 		return SandboxResetResult{}, err
 	}
-	if result.ProjectSlug != project || result.BillingProjectHandle != string(request.ProjectHandle) || result.Environment != "sandbox" || result.PublishableKey == "" || result.SignalProtocolRelayScopeID == "" || result.ConnectionURL == "" {
+	if result.ProjectSlug != project || result.BillingProjectHandle != string(request.ProjectHandle) || result.Environment != "sandbox" ||
+		result.PreviousPublishableKey == "" || result.PreviousSignalRelayScopeID == "" ||
+		result.PublishableKey == "" || result.SignalProtocolRelayScopeID == "" || result.ConnectionURL == "" {
 		return SandboxResetResult{}, ErrSandboxResetInvalid
 	}
 	return result, nil

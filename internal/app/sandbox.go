@@ -102,13 +102,12 @@ func (r *runner) projectResetSandbox(ctx context.Context, args []string) error {
 	}
 	next := linkCommand(result.ProjectSlug, "", "--dry-run")
 	text := fmt.Sprintf(
-		"Reset Sandbox for %s.\nNew Sandbox connection: %s\nNew Relay scope ID: %s\nRun `%s` and follow the link instructions to refresh .env.local. Then select the new Sandbox identity source.",
+		"Reset Sandbox for %s.\nNew Sandbox connection: %s\nNew Relay scope ID: %s\nCheck the link preview and follow its instructions to refresh .env.local. Then select the new Sandbox identity source.",
 		result.ProjectSlug,
 		result.ConnectionURL,
 		result.SignalProtocolRelayScopeID,
-		next,
 	)
-	return r.out.Success("project reset-sandbox", text, map[string]any{
+	return r.out.SuccessNext("project reset-sandbox", text, next, map[string]any{
 		"project":                    result.ProjectSlug,
 		"environment":                result.Environment,
 		"publishableKey":             result.PublishableKey,

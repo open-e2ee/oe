@@ -33,7 +33,7 @@ type sentReset struct {
 }
 
 func resetAnswer(handle string) string {
-	return `{"projectSlug":"chat","billingProjectHandle":"` + handle + `","environment":"sandbox","previousPublishableKey":"pk_sandbox_old","previousSignalRelayScopeId":"scope_old","publishableKey":"pk_sandbox_new","signalRelayScopeId":"scope_new","connectionUrl":"` + otherURL + `"}`
+	return `{"projectSlug":"chat","billingProjectHandle":"` + handle + `","environment":"sandbox","previousPublishableKey":"pk_sandbox_old","previousScopeId":"scope_old","publishableKey":"pk_sandbox_new","signalRelayScopeId":"scope_new","connectionUrl":"` + otherURL + `"}`
 }
 
 func answerWith(status int, body string) http.HandlerFunc {
@@ -256,7 +256,7 @@ func TestSandboxResetSendsTheTargetThatThePersonConfirmed(t *testing.T) {
 		"project": "chat", "environment": "sandbox", "publishableKey": "pk_sandbox_new", "signalRelayScopeId": "scope_new",
 		"previousPublishableKey": "pk_sandbox_old", "previousSignalRelayScopeId": "scope_old", "connectionUrl": otherURL, "next": "oe link chat --dry-run",
 	}
-	if exit != 0 || !maps.Equal(result.Data, want) {
+	if exit != 0 || result.Next != want["next"] || !maps.Equal(result.Data, want) {
 		t.Fatalf("the confirmed reset gave exit=%d %#v", exit, result)
 	}
 	console.requireReset(t, "org_acme/chat", acmeHandle, firstSandbox)
@@ -269,11 +269,12 @@ func TestSandboxResetSendsTheTargetThatThePersonConfirmed(t *testing.T) {
 // printed command must still name the first Sandbox after a relink.
 func TestSandboxResetRetryRepeatsTheFirstRequest(t *testing.T) {
 	for name, lost := range map[string]http.HandlerFunc{
-		"unavailable":     answerWith(http.StatusServiceUnavailable, `{"code":"TEMPORARY_UNAVAILABLE","message":"try later"}`),
-		"server error":    answerWith(http.StatusInternalServerError, `{"message":"failed"}`),
-		"lost connection": func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
-		"cut answer":      answerWith(http.StatusOK, `{"projectSlug":"chat","publishableKey":`),
-		"another project": answerWith(http.StatusOK, resetAnswer(otherHandle)),
+		"unavailable":            answerWith(http.StatusServiceUnavailable, `{"code":"TEMPORARY_UNAVAILABLE","message":"try later"}`),
+		"server error":           answerWith(http.StatusInternalServerError, `{"message":"failed"}`),
+		"lost connection":        func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
+		"cut answer":             answerWith(http.StatusOK, `{"projectSlug":"chat","publishableKey":`),
+		"another project":        answerWith(http.StatusOK, resetAnswer(otherHandle)),
+		"missing previous scope": answerWith(http.StatusOK, strings.ReplaceAll(resetAnswer(acmeHandle), "scope_old", "")),
 	} {
 		t.Run(name, func(t *testing.T) {
 			console := startResetConsole(t)
