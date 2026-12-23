@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/open-e2ee/oe/internal/config"
 	"github.com/open-e2ee/oe/internal/control"
 	"github.com/open-e2ee/oe/internal/credential"
 )
@@ -52,7 +53,7 @@ func TestIdentityContextUsesActualSessionOrganizationAndProjectBeforeFactory(t *
 		}
 		return control.Project{Slug: project, Sandbox: &control.ProjectEnvironment{}}, nil
 	}
-	_, err := r.identityContext(context.Background(), "sample")
+	_, err := r.identityContext(context.Background(), config.New("sample"), true)
 	if !errors.Is(err, errIdentityExecution) || len(order) != 2 || order[0] != "session" || order[1] != "project" || len(factory.addresses) != 1 {
 		t.Fatal("context order changed")
 	}
@@ -108,7 +109,7 @@ func TestIdentityContextRefusalsNeverReachTransport(t *testing.T) {
 					return control.Project{Slug: "sample", Production: &control.ProjectEnvironment{State: control.ProductionAvailable}}, nil
 				}
 			}
-			if _, err := r.identityContext(context.Background(), project); err == nil {
+			if _, err := r.identityContext(context.Background(), config.New(project), true); err == nil {
 				t.Fatal("invalid context accepted")
 			}
 			if len(factory.addresses) != 0 {

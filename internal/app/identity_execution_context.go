@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/open-e2ee/oe/internal/config"
 	"github.com/open-e2ee/oe/internal/control"
 	"github.com/open-e2ee/oe/internal/identity"
 )
@@ -20,7 +21,8 @@ type identityExecutionContext struct {
 
 // identityContext uses actual existing credential, Session and project reads.
 // The server repeats current Membership, resource, audit and binding checks.
-func (r *runner) identityContext(ctx context.Context, project string) (identityExecutionContext, error) {
+func (r *runner) identityContext(ctx context.Context, value config.Config, readOnly bool) (identityExecutionContext, error) {
+	project := value.Project
 	if !validSlug(project) || (r.environment != "sandbox" && r.environment != "production") ||
 		r.api == nil || r.identities == nil {
 		return identityExecutionContext{}, errIdentityExecution
@@ -42,7 +44,9 @@ func (r *runner) identityContext(ctx context.Context, project string) (identityE
 		session.User.ID == "" || session.User.Email == "" || session.Agent != nil && session.Agent.RegistrationID == "" {
 		return identityExecutionContext{}, errIdentityExecution
 	}
-	projectValue, err := r.getProject(ctx, access, project)
+	// Use the project read that already precedes private input and each
+	// identity request. The project may have changed since the policy plan.
+	projectValue, _, err := r.syncTarget(ctx, access, value, []string{r.environment}, readOnly)
 	if err != nil {
 		return identityExecutionContext{}, err
 	}

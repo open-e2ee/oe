@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/open-e2ee/oe/internal/binding"
 	"github.com/open-e2ee/oe/internal/config"
 	"github.com/open-e2ee/oe/internal/control"
 	"github.com/open-e2ee/oe/internal/credential"
@@ -119,6 +120,10 @@ func (r *runner) new(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	claims := credential.ClaimsOf(access.AccessToken)
+	if claims.Organization != "" {
+		data["organization"] = map[string]any{"id": claims.Organization}
+	}
 	if *dryRun {
 		projects, err := r.api.ListProjects(ctx, control.CredentialRequest{AccessToken: access.AccessToken})
 		if err != nil {
@@ -143,10 +148,6 @@ func (r *runner) new(ctx context.Context, args []string) error {
 		return r.out.SuccessNext("new", fmt.Sprintf("oe new would create project %s with its Sandbox environment and write %s and .env.local. Nothing was changed.", project, config.Filename), commandLine(rerun), data)
 	}
 
-	claims := credential.ClaimsOf(access.AccessToken)
-	if claims.Organization != "" {
-		data["organization"] = map[string]any{"id": claims.Organization}
-	}
 	credentials := control.CredentialRequest{
 		AccessToken: access.AccessToken,
 		OperationID: newOperationID(r.getenv, claims.Organization, project, directory),
@@ -189,6 +190,14 @@ func (r *runner) new(ctx context.Context, args []string) error {
 	}
 	if bootstrap.SandboxSignalProtocolRelayURL == "" {
 		return errors.New("control API returned an incomplete sandbox OpenE2EE Signal Protocol Relay connection")
+	}
+	// A server that predates the target leaves the config unbound.
+	if bootstrap.ProjectHandle != "" {
+		value.Target = &binding.Target{
+			Version: binding.TargetVersion, ProjectHandle: bootstrap.ProjectHandle,
+			SandboxVersion: bootstrap.EnvironmentVersion,
+		}
+		data["target"] = value.Target
 	}
 
 	files, err := writeNewProject(ctx, directory, value, connection, bootstrap.SandboxSignalProtocolRelayURL, r.warn)
@@ -290,8 +299,11 @@ func plannedChanges(directory string, manifest manifestChange) []newFileChange {
 // a parent. oe link connects such a directory to its project.
 func alreadySetUp(directory string) error {
 	path, err := config.Find(directory)
-	if err != nil {
+	if errors.Is(err, config.ErrNotFound) {
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	data := map[string]any{"config": path}
 	if value, err := config.Load(path); err == nil {

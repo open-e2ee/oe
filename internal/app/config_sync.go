@@ -1,23 +1,28 @@
 package app
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/open-e2ee/oe/internal/binding"
 	"github.com/open-e2ee/oe/internal/config"
 	"github.com/open-e2ee/oe/internal/control"
 	"github.com/open-e2ee/oe/internal/credential"
 	"github.com/open-e2ee/oe/internal/envfile"
 	"github.com/open-e2ee/oe/internal/envvar"
 	"github.com/open-e2ee/oe/internal/output"
+	"github.com/open-e2ee/oe/internal/projectlock"
 )
 
 // signalRelayFields are the fields of a Relay policy, in the order of the file.
@@ -47,6 +52,118 @@ func (r *runner) config(ctx context.Context, args []string) error {
 	}
 }
 
+// loadConfigSource loads the config and gives the bytes that a write compares
+// with the file under the lock. The bytes come first, so a change between the
+// two reads stops the write.
+func (r *runner) loadConfigSource() (path string, value config.Config, source []byte, err error) {
+	path, err = r.configPath()
+	if err != nil {
+		return
+	}
+	source, err = os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	path, value, err = loadConfigAt(path)
+	return path, value, source, err
+}
+
+// lockConfig locks the project of the config at path. oe link can bind the
+// directory to another target while this run waits, so the lock holds only for
+// the file that the run read.
+func lockConfig(ctx context.Context, path string, source []byte, command string) (*projectlock.Lock, error) {
+	lock, err := lockProject(ctx, filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	latest, err := os.ReadFile(path)
+	if err == nil && !bytes.Equal(latest, source) {
+		err = &problem{
+			code: "CONFIG_CHANGED", exit: exitFailure, next: command + " --dry-run",
+			message: config.Filename + " changed while " + command + " ran; nothing was changed",
+		}
+	}
+	if err != nil {
+		lock.Release()
+		return nil, err
+	}
+	return lock, nil
+}
+
+// expectedTarget is the part of target that a request for environment names.
+// It is nil when target is nil.
+func expectedTarget(target *binding.Target, environment string) *control.ExpectedTarget {
+	if target == nil {
+		return nil
+	}
+	if environment == "production" {
+		return &control.ExpectedTarget{ProjectHandle: target.ProjectHandle, EnvironmentVersion: target.ProductionVersion}
+	}
+	return &control.ExpectedTarget{ProjectHandle: target.ProjectHandle, EnvironmentVersion: &target.SandboxVersion}
+}
+
+// syncScope is the target of a config sync, with the target of the config as
+// the requested one.
+func syncScope(access credential.Credential, value config.Config) linkRequest {
+	return linkRequest{
+		organization: credential.ClaimsOf(access.AccessToken).Organization, slug: value.Project, found: true, value: value,
+		requested: value.Target, preview: commandLine([]string{"link", value.Project, "--dry-run"}),
+	}
+}
+
+// syncTarget reads the project of the config and refuses a run whose
+// environments have another target than the config names. A directory with no
+// target can only preview a sync with a server that names one. When neither
+// side names a target, the requested target is nil and the sync stays unbound.
+// Every caller runs it before the first effect, so a refusal changes nothing.
+func (r *runner) syncTarget(ctx context.Context, access credential.Credential, value config.Config, environments []string, dryRun bool) (control.Project, linkRequest, error) {
+	scope := syncScope(access, value)
+	project, requested, err := r.readTarget(ctx, access, value.Project)
+	if err != nil {
+		return control.Project{}, scope, err
+	}
+	scope.requested = requested
+	matches := !slices.ContainsFunc(environments, func(environment string) bool {
+		return !value.Target.Matches(requested, environment)
+	})
+	switch {
+	case matches, value.Target == nil && dryRun:
+		return project, scope, nil
+	case value.Target != nil:
+		_, err = scope.bind()
+		return control.Project{}, scope, err
+	}
+	refusal := &problem{
+		code: "TARGET_CONFIRMATION_REQUIRED", exit: exitUsage, next: scope.preview, data: scope.data(),
+		message: fmt.Sprintf("the server names %s; nothing was changed.%s --yes does not bind it.", scope.describe(), unboundNotice(scope)),
+	}
+	if value.Format == config.FormatV2 {
+		refusal.code = "CONFIG_CONVERSION_REQUIRED"
+	}
+	return control.Project{}, scope, refusal
+}
+
+// unboundNotice says how to bind the directory of scope.
+func unboundNotice(scope linkRequest) string {
+	if scope.value.Format == config.FormatV2 {
+		return " This directory is not bound to its project. " + conversionSteps + ", then run " + scope.preview + "."
+	}
+	return " This directory is not bound to its project. Run " + scope.preview + " to review the target and bind it."
+}
+
+// previewNotice names the target of a dry run, and gives the command that
+// binds a directory that has no target. An unbound sync has neither.
+func previewNotice(scope linkRequest) (text, next string) {
+	if scope.requested == nil {
+		return "", ""
+	}
+	text = " The target is " + scope.describe() + "."
+	if scope.value.Target == nil {
+		return text + unboundNotice(scope), scope.preview
+	}
+	return text, ""
+}
+
 // configPull writes the Relay policy of each active environment into
 // open-e2ee.config.ts with the fewest changes. An addition needs no consent,
 // and a replaced value needs --yes or a person's answer. When a changed value
@@ -60,7 +177,7 @@ func (r *runner) configPull(ctx context.Context, args []string) error {
 	if err := parseFlags(flags, "config", args); err != nil {
 		return err
 	}
-	path, value, err := r.loadConfig()
+	path, value, source, err := r.loadConfigSource()
 	if err != nil {
 		return err
 	}
@@ -68,7 +185,7 @@ func (r *runner) configPull(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	project, err := r.getProject(ctx, access, value.Project)
+	project, scope, err := r.syncTarget(ctx, access, value, r.shownEnvironments(), *dryRun)
 	if err != nil {
 		return err
 	}
@@ -76,11 +193,31 @@ func (r *runner) configPull(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	notice, bind := "", ""
+	if scope.requested != nil {
+		plan.scope = scope.data()
+	}
+	if *dryRun {
+		notice, bind = previewNotice(scope)
+	}
+	command := func(yes bool) string {
+		line := "oe config pull"
+		if yes {
+			line += " --yes"
+		}
+		if *includeIdentity {
+			line += " --identity"
+		}
+		if r.environmentSelected {
+			line += " --env " + r.environment
+		}
+		return line
+	}
 	if err := r.planIdentityPull(ctx, value, &plan, *includeIdentity); err != nil {
 		return err
 	}
 	if len(plan.changes) == 0 {
-		return r.out.Success("config pull", config.Filename+" matches the console.", plan.data("", false))
+		return r.out.SuccessNext("config pull", config.Filename+" matches the console."+notice, bind, plan.data("", false))
 	}
 	if err := config.CheckEdit(path, plan.changes...); err != nil {
 		failure, ok := errors.AsType[*config.Error](err)
@@ -89,19 +226,17 @@ func (r *runner) configPull(ctx context.Context, args []string) error {
 		}
 		data := plan.data("planned", false)
 		data["edits"] = failure.Data["edits"]
-		return r.out.Success("config pull", plan.text("A pull needs these changes, and a person must make some of them:")+"\n"+failure.Message, data)
+		return r.out.SuccessNext("config pull", plan.text("A pull needs these changes, and a person must make some of them:")+"\n"+failure.Message+notice, bind, data)
 	}
 	if *dryRun {
-		return r.out.Success("config pull", plan.text("A pull makes these changes:"), plan.data("planned", false))
+		text := plan.text("A pull makes these changes:")
+		if notice != "" {
+			text += "\n" + strings.TrimSpace(notice)
+		}
+		return r.out.SuccessNext("config pull", text, bind, plan.data("planned", false))
 	}
 	if plan.replaced > 0 && !*yes {
-		next := "oe config pull --yes"
-		if *includeIdentity {
-			next += " --identity"
-		}
-		if r.environmentSelected {
-			next += " --env " + r.environment
-		}
+		next := command(true)
 		if access.Source == "environment" || r.mode != output.Text || !r.canPrompt() {
 			return &problem{
 				code: "CONFIRMATION_REQUIRED", exit: exitUsage, next: next,
@@ -118,7 +253,7 @@ func (r *runner) configPull(ctx context.Context, args []string) error {
 			return &problem{code: "PULL_CANCELLED", message: "config pull cancelled", exit: exitFailure}
 		}
 	}
-	lock, err := lockProject(ctx, filepath.Dir(path))
+	lock, err := lockConfig(ctx, path, source, command(false))
 	if err != nil {
 		return err
 	}
@@ -136,6 +271,9 @@ type pullPlan struct {
 	changes      []config.Change
 	// replaced counts the changes that replace a value that the file gives.
 	replaced int
+	// scope names the target of the pull in the result. It is nil when the
+	// pull is unbound.
+	scope map[string]any
 }
 
 type pulledEnvironment struct {
@@ -241,7 +379,9 @@ func (p pullPlan) data(status string, changed bool) map[string]any {
 		}
 		environments[name] = result
 	}
-	return map[string]any{"changed": changed, "environments": environments}
+	data := map[string]any{"changed": changed, "environments": environments}
+	maps.Copy(data, p.scope)
+	return data
 }
 
 // text lists the changes under heading, one per line.
@@ -301,13 +441,23 @@ type pusher struct {
 	directory  string
 	connection envfile.Connection
 	access     credential.Credential
-	project    control.Project
-	policies   map[string]control.SignalProtocolRelayPolicyRequest
+	// project is the project read. A bound push has no read before its plans,
+	// so it takes the state of Production from the target of the config.
+	project control.Project
+	// scope holds the target that each plan and deploy names in
+	// scope.requested, which is nil when neither side names one.
+	scope linkRequest
+	// plans holds the plan of each environment that prepare made.
+	plans    map[string]control.Plan
+	policies map[string]control.SignalProtocolRelayPolicyRequest
 	// identity holds the identity options when the config declares identity
 	// for an environment of the run, and is nil otherwise.
 	identity *identityCommandOptions
 	// wrote is true when the run wrote the Production connection file.
 	wrote bool
+	// activated is true when the run activated a Production that the target of
+	// the config names as not active.
+	activated bool
 }
 
 // configPush applies the environment sections of the config: Sandbox, then
@@ -316,6 +466,10 @@ type pusher struct {
 // Sandbox failure skips Production, so a policy never reaches Production when
 // it did not apply to Sandbox. A section that declares identity applies its
 // retention policy and then its identity.
+//
+// A bound directory sends its target with each plan and deploy, and the server
+// compares it, so the push needs no project read. It plans every environment
+// before the first effect. A project read decides for an unbound directory.
 func (r *runner) configPush(ctx context.Context, args []string) error {
 	flags := newFlags("config push")
 	yes := flags.Bool("yes", false, "consent to the Production changes")
@@ -323,7 +477,7 @@ func (r *runner) configPush(ctx context.Context, args []string) error {
 	if err := parseFlags(flags, "config", args); err != nil {
 		return err
 	}
-	path, value, err := r.loadConfig()
+	path, value, source, err := r.loadConfigSource()
 	if err != nil {
 		return err
 	}
@@ -355,17 +509,20 @@ func (r *runner) configPush(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	scope := "deploy:write"
+	permission := "deploy:write"
 	if *dryRun {
-		scope = "project:read"
+		permission = "project:read"
 	}
-	access, err := r.access(ctx, scope, false)
+	access, err := r.access(ctx, permission, false)
 	if err != nil {
 		return err
 	}
-	project, err := r.getProject(ctx, access, value.Project)
-	if err != nil {
-		return err
+	scope := syncScope(access, value)
+	project := boundProject(value)
+	if value.Target == nil {
+		if project, scope, err = r.syncTarget(ctx, access, value, environments, *dryRun); err != nil {
+			return err
+		}
 	}
 	if project.Writer != "config" {
 		if identityOptions != nil {
@@ -376,27 +533,86 @@ func (r *runner) configPush(ctx context.Context, args []string) error {
 			message: "project " + project.Slug + " is console-first; change its policy in the console, because oe config push changes nothing",
 		}
 	}
-	if !*dryRun {
-		lock, err := lockProject(ctx, directory)
+	push := &pusher{
+		r: r, yes: *yes, value: value, directory: directory, connection: connection,
+		access: access, project: project, scope: scope, plans: map[string]control.Plan{}, policies: policies, identity: identityOptions,
+	}
+	entries, first := push.prepare(ctx, environments, *dryRun)
+	// The lock writes files, so it comes after the last refusal of the target.
+	if first == "" && !*dryRun {
+		lock, err := lockConfig(ctx, path, source, push.command(false))
 		if err != nil {
 			return err
 		}
 		defer lock.Release()
 	}
-	push := &pusher{
-		r: r, yes: *yes, value: value, directory: directory, connection: connection,
-		access: access, project: project, policies: policies, identity: identityOptions,
-	}
-	return push.run(ctx, environments, *dryRun)
+	return push.run(ctx, environments, entries, first, *dryRun)
 }
 
-func (p *pusher) run(ctx context.Context, environments []string, dryRun bool) error {
+// boundProject is what the config of a bound directory says about its project.
+// The server refuses the plan of an environment when this is out of date.
+func boundProject(value config.Config) control.Project {
+	project := control.Project{Slug: value.Project, Writer: "config"}
+	if value.Target != nil && value.Target.ProductionVersion != nil {
+		project.Production = &control.ProjectEnvironment{State: control.ProductionActive, EnvironmentVersion: *value.Target.ProductionVersion}
+	}
+	return project
+}
+
+// prepare plans each environment of a push that names a target, so that no
+// environment changes when the target of another one is refused. It returns the
+// first environment with no plan, and its entry.
+func (p *pusher) prepare(ctx context.Context, environments []string, dryRun bool) (map[string]*pushEntry, string) {
 	entries := map[string]*pushEntry{}
-	order := slices.Clone(environments)
-	first := ""
+	if p.scope.requested == nil {
+		return entries, ""
+	}
 	for _, environment := range environments {
+		plan, err := p.plan(ctx, environment)
+		if refusal, ok := errors.AsType[*control.APIError](err); ok && (refusal.Code == "PLAN_STALE" || refusal.Code == "CONTROL_CONFLICT") {
+			// A server that predates the target refuses its keys with
+			// CONTROL_CONFLICT. One read names the targets of both sides.
+			_, _, found := p.r.syncTarget(ctx, p.access, p.value, environments, dryRun)
+			if _, ok := errors.AsType[*problem](found); ok {
+				err = found
+			}
+		}
+		if err == nil && environment == "production" && activates(plan) && p.project.Production == nil {
+			// The config does not hold the gates of an activation.
+			var project control.Project
+			if project, _, err = p.r.syncTarget(ctx, p.access, p.value, environments, dryRun); err == nil {
+				p.project = project
+			}
+		}
+		if err != nil {
+			entry := &pushEntry{Changes: []control.Change{}}
+			entries[environment] = entry.stop("failed", classify(err, p.command(p.yes), environment))
+			return entries, environment
+		}
+		p.plans[environment] = plan
+	}
+	return entries, ""
+}
+
+// activates reports whether a Production plan activates Production.
+func activates(plan control.Plan) bool {
+	return slices.ContainsFunc(plan.Changes, func(change control.Change) bool { return change.Path == activationChange })
+}
+
+// run applies each environment. prepare can give first, the environment that
+// has no plan, and then the run applies none.
+func (p *pusher) run(ctx context.Context, environments []string, entries map[string]*pushEntry, first string, dryRun bool) error {
+	order := slices.Clone(environments)
+	for _, environment := range environments {
+		if entries[environment] != nil {
+			continue
+		}
 		if first != "" {
-			entries[environment] = &pushEntry{Status: "skipped", Reason: "sandbox_not_applied", Changes: []control.Change{}}
+			reason := "sandbox_not_applied"
+			if first == "production" {
+				reason = "production_not_planned"
+			}
+			entries[environment] = &pushEntry{Status: "skipped", Reason: reason, Changes: []control.Change{}}
 			continue
 		}
 		entries[environment] = p.section(ctx, environment, dryRun)
@@ -423,9 +639,7 @@ func (p *pusher) environment(ctx context.Context, environment string, dryRun boo
 	if plan.Changes != nil {
 		entry.Changes = plan.Changes
 	}
-	activation := environment == "production" && slices.ContainsFunc(plan.Changes, func(change control.Change) bool {
-		return change.Path == activationChange
-	})
+	activation := environment == "production" && activates(plan)
 	blockedBy := ""
 	if environment == "production" && p.project.Production != nil {
 		blockedBy = p.project.Production.BlockedBy
@@ -456,21 +670,35 @@ func (p *pusher) environment(ctx context.Context, environment string, dryRun boo
 		return entry.stop("failed", p.applyFailure(ctx, err, environment))
 	}
 	entry.Status, entry.Revision, entry.Activated = "applied", deployment.Revision, activation
+	p.activated = activation && p.scope.requested != nil
 	return entry
 }
 
 func (p *pusher) plan(ctx context.Context, environment string) (control.Plan, error) {
+	if plan, ok := p.plans[environment]; ok {
+		return plan, nil
+	}
 	operation, err := operationID(p.r.getenv)
 	if err != nil {
 		return control.Plan{}, err
 	}
-	plan, err := p.r.api.Plan(ctx, control.CredentialRequest{AccessToken: p.access.AccessToken, OperationID: operation}, control.PlanRequest{
-		Environment: environment, Policy: p.policies[environment], ProjectSlug: p.value.Project, Writer: "config",
+	request := control.CredentialRequest{AccessToken: p.access.AccessToken, OperationID: operation}
+	plan, err := readNamedProject(ctx, p.r, request, p.value.Project, func(ctx context.Context, request control.CredentialRequest, project string) (control.Plan, error) {
+		return p.r.api.Plan(ctx, request, control.PlanRequest{
+			Environment: environment, Policy: p.policies[environment], ProjectSlug: project, Writer: "config",
+			ExpectedTarget: expectedTarget(p.scope.requested, environment),
+		})
 	})
 	if err != nil {
 		return control.Plan{}, err
 	}
-	if err := validatePlan(plan, p.project, environment); err != nil {
+	// The server compares the target of a bound plan, and the push has no
+	// project revision to compare.
+	check := validatePlan
+	if p.scope.requested != nil {
+		check = validatePlanScope
+	}
+	if err := check(plan, p.project, environment); err != nil {
 		return control.Plan{}, err
 	}
 	return plan, nil
@@ -510,6 +738,9 @@ func (p *pusher) consent(ctx context.Context, plan control.Plan, activation bool
 		}
 	}
 	if prompt {
+		if p.scope.requested != nil {
+			fmt.Fprintln(p.r.errOut, "The target is "+p.scope.describe()+".")
+		}
 		question := fmt.Sprintf("Apply %s to Production?", changeText(plan.Changes, false))
 		if activation {
 			question = fmt.Sprintf("Activate Production on the Free plan, which uses one of the two Free Production projects of the organization, and apply %s?", changeText(plan.Changes, false))
@@ -641,7 +872,16 @@ func (p *pusher) apply(ctx context.Context, plan control.Plan, environment strin
 	deployment, err := p.r.api.Deploy(ctx, control.CredentialRequest{AccessToken: p.access.AccessToken, OperationID: operation}, control.DeployRequest{
 		Environment: environment, ExpectedRevision: plan.ExpectedRevision, PlanID: plan.ID,
 		Policy: p.policies[environment], ProjectSlug: p.value.Project, Writer: "config",
+		ExpectedTarget: expectedTarget(p.scope.requested, environment),
 	})
+	if refusal, ok := errors.AsType[*control.APIError](err); ok && refusal.Code == "PLAN_STALE" && p.scope.requested != nil {
+		// The server also gives this code to the retry of a deploy whose
+		// answer was lost.
+		return control.Deployment{}, &problem{
+			code: refusal.Code, exit: exitFailure, cause: err, next: p.command(false) + " --dry-run",
+			message: "the target or the policy changed after its plan; this deploy may have applied, so run " + p.command(false) + " --dry-run to read the state",
+		}
+	}
 	if err != nil {
 		return control.Deployment{}, err
 	}
@@ -668,24 +908,36 @@ func (p *pusher) report(order []string, entries map[string]*pushEntry, first str
 	}
 	summary := strings.Join(summaries, " ")
 	data := map[string]any{"environments": entries}
+	if p.scope.requested != nil {
+		maps.Copy(data, p.scope.data())
+	}
+	if p.activated {
+		summary += " The activation gave Production a version, so " + config.Filename + " names an old target. Run " + p.scope.preview + " to review the new target and bind it."
+	}
 	if first != "" {
 		failure := entries[first].failure
-		for key, value := range failure.data {
-			data[key] = value
+		maps.Copy(data, failure.data)
+		next := failure.next
+		if p.activated {
+			next = p.scope.preview
 		}
 		return &problem{
-			code: failure.code, message: summary, next: failure.next, exit: failure.exit, data: data,
+			code: failure.code, message: summary, next: next, exit: failure.exit, data: data,
 			cause: failure, actionURL: failure.actionURL, actionReason: failure.actionReason,
 		}
 	}
 	if dryRun {
-		return p.r.out.Success("config push", "Dry run. Nothing changed. "+summary, data)
+		notice, next := previewNotice(p.scope)
+		return p.r.out.SuccessNext("config push", "Dry run. Nothing changed. "+summary+notice, next, data)
 	}
 	next := ""
 	if p.wrote {
 		data["connection"] = map[string]any{"file": environmentFiles["production"], "variable": p.connection.Variable}
 		summary += " Wrote " + environmentFiles["production"] + ": " + p.connection.Variable + "."
 		next = "oe doctor --env production"
+	}
+	if p.activated {
+		next = p.scope.preview
 	}
 	return p.r.out.SuccessNext("config push", summary, next, data)
 }
@@ -704,6 +956,8 @@ func entrySummary(environment string, entry *pushEntry) string {
 		return "Production: not changed, because " + config.Filename + " has no Production section."
 	case entry.Reason == "sandbox_not_applied":
 		return name + ": skipped, because Sandbox did not apply."
+	case entry.Reason == "production_not_planned":
+		return name + ": skipped, because Production has no plan."
 	case entry.Identity != nil && entry.Identity["operation"] != nil:
 		return name + ": " + entry.Status + ". The identity command receipt is settled. Current service readiness remains unverified."
 	case entry.Activation != "":
@@ -768,12 +1022,11 @@ func (p *pusher) billingURL() string {
 	return parsed.Scheme + "://" + parsed.Host + "/billing"
 }
 
+// validatePlan checks that plan is for environment of project as the project
+// read gives it.
 func validatePlan(plan control.Plan, project control.Project, environment string) error {
-	if plan.ID == "" {
-		return errors.New("control API returned a plan without an ID")
-	}
-	if plan.Environment != environment {
-		return errors.New("control API returned a plan for a different environment")
+	if err := validatePlanScope(plan, project, environment); err != nil {
+		return err
 	}
 	// An environment that is not active has no revision, and its plan
 	// expects revision 0.
@@ -783,6 +1036,16 @@ func validatePlan(plan control.Plan, project control.Project, environment string
 	}
 	if plan.ExpectedRevision != expectedRevision {
 		return errors.New("control API returned a plan for a stale project revision")
+	}
+	return nil
+}
+
+func validatePlanScope(plan control.Plan, project control.Project, environment string) error {
+	if plan.ID == "" {
+		return errors.New("control API returned a plan without an ID")
+	}
+	if plan.Environment != environment {
+		return errors.New("control API returned a plan for a different environment")
 	}
 	if plan.ProjectSlug != project.Slug {
 		return errors.New("control API returned a plan for a different project")

@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"github.com/open-e2ee/oe/internal/binding"
 	"github.com/open-e2ee/oe/internal/identity"
 )
 
@@ -80,15 +81,27 @@ type BootstrapRequest struct {
 }
 
 // Bootstrap is the answer to a BootstrapRequest. Created is false when the
-// project existed, and then the answer holds no Sandbox connection.
+// project existed, and then the answer holds no Sandbox connection and no
+// EnvironmentVersion. ProjectHandle is empty when the Console predates it.
 type Bootstrap struct {
-	Created                       bool   `json:"created"`
-	ProjectID                     string `json:"projectId"`
-	ProjectSlug                   string `json:"project"`
-	Writer                        string `json:"writer"`
-	Revision                      string `json:"revision"`
-	SandboxSignalProtocolRelayURL string `json:"sandboxRelayUrl"`
-	Environment                   string `json:"environment"`
+	Created                       bool                       `json:"created"`
+	ProjectSlug                   string                     `json:"project"`
+	ProjectHandle                 binding.ProjectHandle      `json:"projectHandle,omitempty"`
+	Writer                        string                     `json:"writer"`
+	Revision                      string                     `json:"revision"`
+	EnvironmentVersion            binding.EnvironmentVersion `json:"environmentVersion,omitempty"`
+	SandboxSignalProtocolRelayURL string                     `json:"sandboxRelayUrl"`
+	Environment                   string                     `json:"environment"`
+}
+
+// ExpectedTarget is the target that a plan or a deploy must act on. The
+// Console refuses the request when the project or the environment is another
+// one. EnvironmentVersion is nil only for a Production that is not active, and
+// the request then sends null. A request without an ExpectedTarget sends
+// neither key, as a Console that predates the target needs.
+type ExpectedTarget struct {
+	EnvironmentVersion *binding.EnvironmentVersion `json:"expectedEnvironmentVersion"`
+	ProjectHandle      binding.ProjectHandle       `json:"expectedProjectHandle"`
 }
 
 type PlanRequest struct {
@@ -96,6 +109,7 @@ type PlanRequest struct {
 	Policy      SignalProtocolRelayPolicyRequest `json:"policy"`
 	ProjectSlug string                           `json:"project"`
 	Writer      string                           `json:"writer"`
+	*ExpectedTarget
 }
 
 // SignalProtocolRelayPolicyRequest is the Relay policy of a plan or a deploy. The control
@@ -132,20 +146,40 @@ type DeployRequest struct {
 	Policy           SignalProtocolRelayPolicyRequest `json:"policy"`
 	ProjectSlug      string                           `json:"project"`
 	Writer           string                           `json:"writer"`
+	*ExpectedTarget
 }
 
+// Deployment is the answer to a DeployRequest. EnvironmentVersion is empty
+// when the request had no ExpectedTarget.
 type Deployment struct {
-	ID                     string `json:"id"`
-	Revision               string `json:"revision"`
-	Status                 string `json:"status"`
-	SignalProtocolRelayURL string `json:"relayUrl"`
+	ID                     string                     `json:"id"`
+	Revision               string                     `json:"revision"`
+	Status                 string                     `json:"status"`
+	SignalProtocolRelayURL string                     `json:"relayUrl"`
+	EnvironmentVersion     binding.EnvironmentVersion `json:"environmentVersion,omitempty"`
 }
 
+// Project is a project read. ProjectHandle is empty when the Console predates
+// it, and then no environment has an EnvironmentVersion.
 type Project struct {
-	Sandbox    *ProjectEnvironment `json:"sandbox,omitempty"`
-	Production *ProjectEnvironment `json:"production,omitempty"`
-	Slug       string              `json:"slug"`
-	Writer     string              `json:"writer"`
+	Sandbox       *ProjectEnvironment   `json:"sandbox,omitempty"`
+	Production    *ProjectEnvironment   `json:"production,omitempty"`
+	Slug          string                `json:"slug"`
+	ProjectHandle binding.ProjectHandle `json:"projectHandle,omitempty"`
+	Writer        string                `json:"writer"`
+}
+
+// Target names the environments of p, or is nil when the read does not name
+// both the project and an active Sandbox.
+func (p Project) Target() *binding.Target {
+	if p.ProjectHandle == "" || p.Sandbox == nil || p.Sandbox.EnvironmentVersion == "" {
+		return nil
+	}
+	target := &binding.Target{Version: binding.TargetVersion, ProjectHandle: p.ProjectHandle, SandboxVersion: p.Sandbox.EnvironmentVersion}
+	if p.Production != nil && p.Production.EnvironmentVersion != "" {
+		target.ProductionVersion = &p.Production.EnvironmentVersion
+	}
+	return target
 }
 
 // Usage is the current Relay billing-period snapshot. A nil Reported value
@@ -184,18 +218,20 @@ type UsageLimits struct {
 // read is always present: State is "active", "available", or "inactive", and
 // BlockedBy names the first gate that stops activation. CanActivate and
 // CardOnFile are set on Production only. Only an active environment has a
-// SignalProtocolRelayURL and the policy fields. SignalProtocolRelayReceipts is nil when the read does
-// not give it.
+// SignalProtocolRelayURL, an EnvironmentVersion, and the policy fields.
+// Revision counts policy changes and says nothing about EnvironmentVersion.
+// SignalProtocolRelayReceipts is nil when the read does not give it.
 type ProjectEnvironment struct {
-	AttachmentRetentionSeconds  int    `json:"attachmentRetentionSeconds"`
-	DeliveryRetentionSeconds    int    `json:"deliveryTtlSeconds"`
-	SignalProtocolRelayReceipts *bool  `json:"relayReceipts,omitempty"`
-	SignalProtocolRelayURL      string `json:"relayUrl"`
-	Revision                    string `json:"revision"`
-	State                       string `json:"state,omitempty"`
-	BlockedBy                   string `json:"blockedBy,omitempty"`
-	CanActivate                 bool   `json:"canActivate,omitempty"`
-	CardOnFile                  bool   `json:"cardOnFile,omitempty"`
+	AttachmentRetentionSeconds  int                        `json:"attachmentRetentionSeconds"`
+	DeliveryRetentionSeconds    int                        `json:"deliveryTtlSeconds"`
+	SignalProtocolRelayReceipts *bool                      `json:"relayReceipts,omitempty"`
+	SignalProtocolRelayURL      string                     `json:"relayUrl"`
+	Revision                    string                     `json:"revision"`
+	EnvironmentVersion          binding.EnvironmentVersion `json:"environmentVersion,omitempty"`
+	State                       string                     `json:"state,omitempty"`
+	BlockedBy                   string                     `json:"blockedBy,omitempty"`
+	CanActivate                 bool                       `json:"canActivate,omitempty"`
+	CardOnFile                  bool                       `json:"cardOnFile,omitempty"`
 }
 
 // Production states and the gates that stop an activation, in the order that

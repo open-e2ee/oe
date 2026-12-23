@@ -15,6 +15,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/open-e2ee/oe/internal/binding"
 )
 
 type Client struct {
@@ -388,26 +390,84 @@ func jwtExpiration(value string) (string, error) {
 
 func (c *Client) BootstrapSandbox(ctx context.Context, credential CredentialRequest, request BootstrapRequest) (Bootstrap, error) {
 	var response Bootstrap
-	err := c.do(ctx, http.MethodPost, "/v1/projects/bootstrap", credential, request, &response)
-	return response, err
+	if err := c.do(ctx, http.MethodPost, "/v1/projects/bootstrap", credential, request, &response); err != nil {
+		return Bootstrap{}, err
+	}
+	active := response.Created || response.SandboxSignalProtocolRelayURL != ""
+	if err := validateBinding(response.ProjectHandle, response.EnvironmentVersion, active); err != nil {
+		return Bootstrap{}, err
+	}
+	return response, nil
 }
 
 func (c *Client) Plan(ctx context.Context, credential CredentialRequest, request PlanRequest) (Plan, error) {
 	var response Plan
+	if err := request.ExpectedTarget.validate(request.Environment); err != nil {
+		return Plan{}, err
+	}
 	err := c.do(ctx, http.MethodPost, projectPath(request.ProjectSlug, "deploys/plan"), credential, request, &response)
 	return response, err
 }
 
 func (c *Client) Deploy(ctx context.Context, credential CredentialRequest, request DeployRequest) (Deployment, error) {
 	var response Deployment
-	err := c.do(ctx, http.MethodPost, "/v1/deploys", credential, request, &response)
-	return response, err
+	expected := request.ExpectedTarget
+	if err := expected.validate(request.Environment); err != nil {
+		return Deployment{}, err
+	}
+	if err := c.do(ctx, http.MethodPost, "/v1/deploys", credential, request, &response); err != nil {
+		return Deployment{}, err
+	}
+	if expected != nil && (response.EnvironmentVersion == "" || expected.EnvironmentVersion != nil && response.EnvironmentVersion != *expected.EnvironmentVersion) {
+		return Deployment{}, errors.New("the control API answered the deploy without the expected environment version, so oe cannot verify the target; the deploy may have applied")
+	}
+	return response, nil
+}
+
+// A missing version is meaningful only for first Production activation.
+func (t *ExpectedTarget) validate(environment string) error {
+	if t == nil {
+		return nil
+	}
+	validVersion := environment == "production"
+	if t.EnvironmentVersion != nil {
+		validVersion = t.EnvironmentVersion.Valid()
+	}
+	if !t.ProjectHandle.Valid() || !validVersion || (environment != "sandbox" && environment != "production") {
+		return errors.New("the expected target of the request is incomplete or malformed; oe sent nothing")
+	}
+	return nil
 }
 
 func (c *Client) GetProject(ctx context.Context, credential CredentialRequest, project string) (Project, error) {
 	var response Project
-	err := c.do(ctx, http.MethodGet, projectPath(project, ""), credential, nil, &response)
-	return response, err
+	if err := c.do(ctx, http.MethodGet, projectPath(project, ""), credential, nil, &response); err != nil {
+		return Project{}, err
+	}
+	for _, environment := range []*ProjectEnvironment{response.Sandbox, response.Production} {
+		if environment == nil {
+			continue
+		}
+		active := environment.SignalProtocolRelayURL != "" || environment.State == ProductionActive
+		if err := validateBinding(response.ProjectHandle, environment.EnvironmentVersion, active); err != nil {
+			return Project{}, err
+		}
+	}
+	return response, nil
+}
+
+// validateBinding checks that an environment has a version exactly when it is
+// active in a project with a handle. A Console that predates the binding
+// sends neither, and the project then stays unbound.
+func validateBinding(handle binding.ProjectHandle, version binding.EnvironmentVersion, active bool) error {
+	bound := handle != "" && active
+	switch {
+	case bound && version == "":
+		return errors.New("the control API answered an active environment with no environment version")
+	case !bound && version != "":
+		return errors.New("the control API answered an environment version with no project handle or no active environment")
+	}
+	return nil
 }
 
 func (c *Client) ProjectUsage(ctx context.Context, credential CredentialRequest, project, environment string) (Usage, error) {

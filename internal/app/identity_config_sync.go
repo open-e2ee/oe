@@ -40,7 +40,7 @@ func (r *runner) planIdentityPull(ctx context.Context, value config.Config, plan
 		}
 		addressed := *r
 		addressed.environment = name
-		_, current, err := addressed.readIdentityCurrent(ctx, value.Project, identity.Selection)
+		_, current, err := addressed.readIdentityCurrent(ctx, value, identity.Selection)
 		if err != nil {
 			return identityPublicFailure(err)
 		}
@@ -190,7 +190,7 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 	}
 	identityContext, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	address, approved, err := r.readIdentityCurrent(identityContext, p.value.Project, identity.Selection)
+	address, approved, err := r.readIdentityCurrent(identityContext, p.value, identity.Selection)
 	if err != nil {
 		return failed(identityEntry(nil, "blocked", nil), "failed", identityPublicFailure(err))
 	}
@@ -199,8 +199,11 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 		return failed(identityEntry(nil, "blocked", nil), "failed", err)
 	}
 	if change.kind == identity.KeysOnly {
-		keysAddress, keysCurrent, keysErr := r.readIdentityCurrent(identityContext, p.value.Project, identity.KeysOnly)
-		if keysErr != nil || !sameIdentityApprovalContext(approved, keysCurrent) {
+		keysAddress, keysCurrent, keysErr := r.readIdentityCurrent(identityContext, p.value, identity.KeysOnly)
+		if keysErr != nil {
+			return failed(identityEntry(nil, "blocked", nil), "failed", identityPublicFailure(keysErr))
+		}
+		if !sameIdentityApprovalContext(approved, keysCurrent) {
 			return failed(identityEntry(nil, "blocked", nil), "failed", identityPublicFailure(errIdentityExecution))
 		}
 		address = keysAddress
@@ -271,8 +274,11 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 	}
 	finalContext, finalCancel := context.WithTimeout(ctx, 60*time.Second)
 	defer finalCancel()
-	freshAddress, fresh, err := r.readIdentityCurrent(finalContext, p.value.Project, change.kind)
-	if err != nil || !sameIdentityApprovalContext(approved, fresh) {
+	freshAddress, fresh, err := r.readIdentityCurrent(finalContext, p.value, change.kind)
+	if err != nil {
+		return failed(identityEntry(retention, "blocked", nil), "failed", identityPublicFailure(err))
+	}
+	if !sameIdentityApprovalContext(approved, fresh) {
 		return identityEntry(retention, "blocked", nil).stop("blocked", identityCommandProblem("IDENTITY_CONTEXT_CHANGED",
 			"The approved identity context changed. Retention and identity have separate outcomes.", "oe config push --dry-run --env "+environment, exitFailure))
 	}
@@ -283,7 +289,7 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 	if change.kind == identity.KeysOnly {
 		action = identity.KeysReplaceAction
 	}
-	result, err := r.executeIdentity(finalContext, identityExecutionInput{Project: p.value.Project, Action: action,
+	result, err := r.executeIdentity(finalContext, identityExecutionInput{Config: p.value, Action: action,
 		Target: change.target, Keys: change.keys, Approved: &approved, Consent: true})
 	if err != nil {
 		return failed(identityEntry(retention, "failed", nil), "failed", identityExecutionFailure(err, environment))

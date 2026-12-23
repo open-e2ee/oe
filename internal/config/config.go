@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/open-e2ee/oe/internal/binding"
 	"github.com/open-e2ee/oe/internal/identity"
 	"os"
 	"path/filepath"
@@ -20,12 +21,20 @@ import (
 
 const Filename = "open-e2ee.config.ts"
 
+// ErrNotFound distinguishes an unconfigured directory from a failed lookup.
+var ErrNotFound = errors.New(Filename + " was not found")
+
 // Config is the value of the config file in the config-v3.json form. Load
 // gives a file in the config-v2.json form the same value, and Format records
 // the form of the file.
+//
+// Project is the slug, a display name that two organizations can share. Target
+// names the project itself. It is nil in a file that is not bound, and a file
+// in the config-v2.json form is never bound.
 type Config struct {
 	Product             string                    `json:"product"`
 	Project             string                    `json:"project"`
+	Target              *binding.Target           `json:"target,omitempty"`
 	SignalProtocolRelay SignalProtocolRelayPolicy `json:"signalRelay"`
 	Environments        Environments              `json:"environments"`
 	Format              Format                    `json:"-"`
@@ -173,14 +182,16 @@ func Find(start string) (string, error) {
 	}
 	for {
 		candidate := filepath.Join(abs, Filename)
-		if _, err := os.Stat(candidate); err == nil {
+		// A dangling link is still a config entry. Its read must fail before
+		// a command can bind the directory to a different project.
+		if _, err := os.Lstat(candidate); err == nil {
 			return candidate, nil
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
 		parent := filepath.Dir(abs)
 		if parent == abs {
-			return "", fmt.Errorf("%s was not found", Filename)
+			return "", ErrNotFound
 		}
 		abs = parent
 	}
@@ -245,7 +256,8 @@ func writeSource(source *strings.Builder, value any, indent string) {
 
 func sourceOrder(object map[string]any) []string {
 	order := []string{
-		"product", "project", "signalRelay", "environments", "sandbox", "production",
+		"product", "project", "target", "signalRelay", "environments", "sandbox", "production",
+		"version", "projectHandle", "sandboxVersion", "productionVersion",
 		"deliveryRetention", "attachmentRetention", "signalRelayReceipts", "identity",
 		"mode", "provider", "algorithms", "issuer", "audience", "subjectClaim",
 		"authorizedParties", "allowMissingAuthorizedParty", "keys",

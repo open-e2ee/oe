@@ -35,11 +35,25 @@ export interface Environment {
   identity?: Identity;
 }
 
+/**
+ * The project and the environment versions that this directory is bound to.
+ * The identifiers are public and give no access.
+ */
+export interface Target {
+  version: 1;
+  projectHandle: string;
+  sandboxVersion: string;
+  /** `null` when Production is not active. */
+  productionVersion: string | null;
+}
+
 /** The default export of `open-e2ee.config.ts`. */
 export interface SignalProtocolRelayConfig {
   product: Product;
   /** The project slug: lowercase letters, digits, and single hyphens. */
   project: string;
+  /** Written by `oe new` and `oe link`. Do not edit it by hand. */
+  target?: Target;
   /** The Relay policy that each environment shares. */
   signalRelay: SignalProtocolRelayPolicy;
   /** The deprecated name of `signalRelay`. A file uses one name only. */
@@ -91,6 +105,8 @@ export interface RelayEnvironment {
 export interface RelayConfig {
   product: Product;
   project: string;
+  /** Only a file with the `signalRelay` key can hold a target. */
+  target?: never;
   relay: RelayPolicy;
   signalRelay?: never;
   environments: {
