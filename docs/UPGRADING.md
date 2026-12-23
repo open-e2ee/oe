@@ -23,6 +23,13 @@ Production activation, repeat the preview and commit the updated config.
 If the server cannot verify the target, wait for service recovery and leave
 the binding in place.
 
+`oe project reset-sandbox` now runs only in a bound checkout, also with a
+`PROJECT` argument or `--yes`. Update a script that resets a Sandbox from
+another directory. A script that sets `OPEN_E2EE_OPERATION_ID` for a new reset
+must unset it. To repeat a reset, run the command in `data.retry`. A retry
+command from an earlier CLI has no target, so the new CLI refuses it: run
+`oe link PROJECT --dry-run` and check if the Sandbox version changed.
+
 ## Upgrade to 6.0
 
 Version 6.0 renames each OpenE2EE Signal Protocol Relay name that `oe` keeps in
