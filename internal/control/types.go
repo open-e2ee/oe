@@ -169,14 +169,36 @@ type Project struct {
 	Writer        string                `json:"writer"`
 }
 
-// Target names the environments of p, or is nil when the read does not name
-// both the project and an active Sandbox.
+// A missing Production version means first activation only when Console
+// explicitly says Production is available or inactive. A partial reply must
+// never authorize removal of a connection.
+func (p Project) validBinding() bool {
+	if p.ProjectHandle == "" {
+		return (p.Sandbox == nil || p.Sandbox.EnvironmentVersion == "") &&
+			(p.Production == nil || p.Production.EnvironmentVersion == "")
+	}
+	if p.Sandbox != nil && (p.Sandbox.SignalProtocolRelayURL == "" || p.Sandbox.EnvironmentVersion == "") {
+		return false
+	}
+	if p.Production == nil {
+		return false
+	}
+	switch p.Production.State {
+	case ProductionActive:
+		return p.Production.SignalProtocolRelayURL != "" && p.Production.EnvironmentVersion != ""
+	case ProductionAvailable, ProductionInactive:
+		return p.Production.SignalProtocolRelayURL == "" && p.Production.EnvironmentVersion == ""
+	}
+	return false
+}
+
+// Target names both environments of a verified project with an active Sandbox.
 func (p Project) Target() *binding.Target {
-	if p.ProjectHandle == "" || p.Sandbox == nil || p.Sandbox.EnvironmentVersion == "" {
+	if p.ProjectHandle == "" || p.Sandbox == nil || !p.validBinding() {
 		return nil
 	}
 	target := &binding.Target{Version: binding.TargetVersion, ProjectHandle: p.ProjectHandle, SandboxVersion: p.Sandbox.EnvironmentVersion}
-	if p.Production != nil && p.Production.EnvironmentVersion != "" {
+	if p.Production.State == ProductionActive {
 		target.ProductionVersion = &p.Production.EnvironmentVersion
 	}
 	return target

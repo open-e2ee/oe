@@ -444,14 +444,8 @@ func (c *Client) GetProject(ctx context.Context, credential CredentialRequest, p
 	if err := c.do(ctx, http.MethodGet, projectPath(project, ""), credential, nil, &response); err != nil {
 		return Project{}, err
 	}
-	for _, environment := range []*ProjectEnvironment{response.Sandbox, response.Production} {
-		if environment == nil {
-			continue
-		}
-		active := environment.SignalProtocolRelayURL != "" || environment.State == ProductionActive
-		if err := validateBinding(response.ProjectHandle, environment.EnvironmentVersion, active); err != nil {
-			return Project{}, err
-		}
+	if !response.validBinding() {
+		return Project{}, errors.New("the control API returned an incomplete or inconsistent project connection")
 	}
 	return response, nil
 }

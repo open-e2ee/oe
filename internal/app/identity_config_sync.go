@@ -40,7 +40,7 @@ func (r *runner) planIdentityPull(ctx context.Context, value config.Config, plan
 		}
 		addressed := *r
 		addressed.environment = name
-		_, current, err := addressed.readIdentityCurrent(ctx, value, identity.Selection)
+		_, current, err := addressed.readIdentityCurrent(ctx, value, identity.Selection, true)
 		if err != nil {
 			return identityPublicFailure(err)
 		}
@@ -190,7 +190,7 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 	}
 	identityContext, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	address, approved, err := r.readIdentityCurrent(identityContext, p.value, identity.Selection)
+	address, approved, err := r.readIdentityCurrent(identityContext, p.value, identity.Selection, dryRun)
 	if err != nil {
 		return failed(identityEntry(nil, "blocked", nil), "failed", identityPublicFailure(err))
 	}
@@ -199,7 +199,7 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 		return failed(identityEntry(nil, "blocked", nil), "failed", err)
 	}
 	if change.kind == identity.KeysOnly {
-		keysAddress, keysCurrent, keysErr := r.readIdentityCurrent(identityContext, p.value, identity.KeysOnly)
+		keysAddress, keysCurrent, keysErr := r.readIdentityCurrent(identityContext, p.value, identity.KeysOnly, dryRun)
 		if keysErr != nil {
 			return failed(identityEntry(nil, "blocked", nil), "failed", identityPublicFailure(keysErr))
 		}
@@ -274,7 +274,7 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 	}
 	finalContext, finalCancel := context.WithTimeout(ctx, 60*time.Second)
 	defer finalCancel()
-	freshAddress, fresh, err := r.readIdentityCurrent(finalContext, p.value, change.kind)
+	freshAddress, fresh, err := r.readIdentityCurrent(finalContext, p.value, change.kind, false)
 	if err != nil {
 		return failed(identityEntry(retention, "blocked", nil), "failed", identityPublicFailure(err))
 	}

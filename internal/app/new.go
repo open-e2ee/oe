@@ -93,6 +93,9 @@ func (r *runner) new(ctx context.Context, args []string) error {
 		}
 		return err
 	}
+	if err := existingConnection(directory, project, connection); err != nil {
+		return err
+	}
 	manifest, err := manifestWithCLI(directory)
 	if err != nil {
 		return err
@@ -215,8 +218,8 @@ func (r *runner) new(ctx context.Context, args []string) error {
 }
 
 // writeNewProject writes the files of a created project under the project
-// lock and reports each file that changed. The config is last, so a run that
-// stops early leaves no config and its retry replays the operation.
+// lock and reports each file that changed. A retry before the connection
+// lands replays the create. After that, link can finish an interrupted setup.
 func writeNewProject(ctx context.Context, directory string, value config.Config, connection envfile.Connection, signalRelayURL string, warn func(string)) ([]newFileChange, error) {
 	lock, err := projectlock.Acquire(ctx, directory)
 	if err != nil {
@@ -224,6 +227,9 @@ func writeNewProject(ctx context.Context, directory string, value config.Config,
 	}
 	defer lock.Release()
 	if err := alreadySetUp(directory); err != nil {
+		return nil, err
+	}
+	if err := existingConnection(directory, value.Project, connection); err != nil {
 		return nil, err
 	}
 	before := make(map[string][]byte, len(newFiles))
@@ -293,6 +299,29 @@ func plannedChanges(directory string, manifest manifestChange) []newFileChange {
 		files = append(files, newFileChange{"package.json", "updated"})
 	}
 	return files
+}
+
+// A checkout can have a local Relay connection even if its config was lost.
+// Check before bootstrap and again under the project lock before writing.
+func existingConnection(directory, project string, connection envfile.Connection) error {
+	for _, file := range environmentFiles {
+		value, _, err := envfile.ReadConnection(filepath.Join(directory, file), connection)
+		if err != nil {
+			return err
+		}
+		if value != "" {
+			variable := connection.Variable
+			if variable == envfile.Default.Variable {
+				variable = ""
+			}
+			preview := linkCommand(project, variable, "--dry-run")
+			return &problem{
+				code: "ALREADY_SET_UP", exit: exitUsage, next: preview,
+				message: file + " already holds a Relay connection. Review the project with " + preview + " before linking it.",
+			}
+		}
+	}
+	return nil
 }
 
 // alreadySetUp refuses a directory that a config sets up, in the directory or

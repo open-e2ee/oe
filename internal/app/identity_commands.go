@@ -155,8 +155,8 @@ func (r *runner) identityConfiguration() (string, config.Config, error) {
 	return path, value, nil
 }
 
-func (r *runner) readIdentityCurrent(ctx context.Context, value config.Config, kind identity.Kind) (identityExecutionContext, identity.CurrentContext, error) {
-	address, err := r.identityContext(ctx, value, true)
+func (r *runner) readIdentityCurrent(ctx context.Context, value config.Config, kind identity.Kind, readOnly bool) (identityExecutionContext, identity.CurrentContext, error) {
+	address, err := r.identityContext(ctx, value, readOnly)
 	if err != nil {
 		return address, identity.CurrentContext{}, err
 	}
@@ -183,7 +183,7 @@ func (r *runner) identityCurrentCommand(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, current, err := r.readIdentityCurrent(ctx, configuration, identity.Selection)
+	_, current, err := r.readIdentityCurrent(ctx, configuration, identity.Selection, true)
 	if err != nil {
 		return err
 	}
@@ -278,7 +278,7 @@ func (r *runner) identitySelectCommand(ctx context.Context, args []string) error
 	if err != nil || target == nil {
 		return identityCommandProblem("IDENTITY_INPUT_INVALID", "Declare a complete public identity for the selected environment.", "oe help config", exitUsage)
 	}
-	address, current, err := r.readIdentityCurrent(ctx, configuration, identity.Selection)
+	address, current, err := r.readIdentityCurrent(ctx, configuration, identity.Selection, options.dryRun)
 	if err != nil {
 		return err
 	}

@@ -208,6 +208,18 @@ func TestBoundPushKeepsTheOutcomeOfAStaleDeployOpen(t *testing.T) {
 	}
 }
 
+func TestBoundPushDoesNotRepeatConsentAfterALostResponse(t *testing.T) {
+	console, dependencies := targetPush(t)
+	console.liveProduction()
+	bindTo(t, dependencies.WorkingDir, console.project)
+	console.fail["deploy production"] = &control.APIError{Status: http.StatusGatewayTimeout, Code: "CONTROL_TIMEOUT", Message: "Timed out"}
+	exit, stdout, _ := run(t, dependencies, "--json", "config", "push", "--yes", "--env", "production")
+	result := decodeEvent(t, []byte(stdout))
+	if exit != exitTemporary || result.Code != "CONTROL_TIMEOUT" || result.Next != "oe config push --env production --dry-run" || !strings.Contains(result.Error, "may have applied") {
+		t.Fatalf("exit=%d code=%s next=%q error=%q", exit, result.Code, result.Next, result.Error)
+	}
+}
+
 func TestBoundFirstActivationSendsNullAndLeavesTheTargetToLink(t *testing.T) {
 	console, dependencies := targetPush(t)
 	bindTo(t, dependencies.WorkingDir, console.project)
@@ -278,6 +290,20 @@ func TestBoundPushThatDeclaresIdentityAddsNoProjectRead(t *testing.T) {
 	exit, stdout, stderr := f.run(t, "config", "push", "--dry-run")
 	if exit != 0 || f.count("/v1/projects/sample") != 2 || f.count("/v1/projects/sample/deploys/plan") != 2 || f.count("current") != 2 {
 		t.Fatalf("the preview gave exit=%d after %d project read(s) and %d plan(s): %s %s", exit, f.count("/v1/projects/sample"), f.count("/v1/projects/sample/deploys/plan"), stdout, stderr)
+	}
+}
+
+func TestUnboundIdentityStopsBeforeConsentOrPrivateInput(t *testing.T) {
+	for _, command := range [][]string{{"identity", "select"}, {"identity", "lifecycle", "suspend", "--target-stdin"}} {
+		f := publicIdentityTestFixture(t, publicFirebaseWire)
+		f.project.ProjectHandle, f.project.Sandbox.EnvironmentVersion, f.project.Production.EnvironmentVersion = acmeHandle, firstSandbox, liveProduction
+		f.dependencies.In = unreadable{t}
+		exit, out, _ := f.run(t, command...)
+		result := decodeEvent(t, []byte(out))
+		if exit != exitUsage || result.Code != "TARGET_CONFIRMATION_REQUIRED" || result.Next != "oe link sample --dry-run" || f.count("current") != 0 {
+			t.Fatalf("%v: exit=%d code=%s next=%q", command, exit, result.Code, result.Next)
+		}
+		f.requireNoMutation(t)
 	}
 }
 

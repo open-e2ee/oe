@@ -39,7 +39,12 @@
       "description": "The project and the environment versions that this directory is bound to. oe new and oe link write it from a server reply. The identifiers are public and give no access.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["version", "projectHandle", "sandboxVersion", "productionVersion"],
+      "required": [
+        "version",
+        "projectHandle",
+        "sandboxVersion",
+        "productionVersion"
+      ],
       "properties": {
         "version": {
           "const": 1

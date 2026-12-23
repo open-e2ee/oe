@@ -90,8 +90,11 @@ reads the `@open-e2ee/oe/config` import of `open-e2ee.config.ts` with its own
 copy, so the file loads without an install. Without `--project`, the project
 slug comes from the directory name. `--dry-run` needs a session. It shows the
 files that it would change, without a change. A directory that already has
-`open-e2ee.config.ts` fails with `ALREADY_SET_UP`, and a `--project` value
-that is not a slug fails with `PROJECT_INVALID`, exit 2. A slug that the
+`open-e2ee.config.ts` or a Relay connection for the selected variable in
+either local environment file fails with `ALREADY_SET_UP`. If creation
+stopped after writing the connection, run `oe link PROJECT --dry-run` to
+review the project and finish setup. An invalid `--project` slug fails
+with `PROJECT_INVALID`, exit 2. A slug that the
 organization already uses fails with `PROJECT_EXISTS`, exit 2, in the run and
 in the dry run. Its `next` creates a project with another slug, and its
 message also names `oe link` for the project that exists. `oe new` never
@@ -634,7 +637,8 @@ the first section that did not apply. `oe config push --dry-run` shows the
 changes and changes nothing.
 
 With a bound config, the CLI plans every selected environment before the
-first deploy. A target mismatch in either plan stops the whole push.
+first deploy. If a plan fails, including when the target has changed or
+Production is unreachable, the CLI stops before deploying either environment.
 `--env sandbox` checks only Sandbox and `--env production` checks only
 Production. Each deploy rechecks its target and policy revision. If a deploy
 loses its response, check `oe config push --dry-run` before retrying. A

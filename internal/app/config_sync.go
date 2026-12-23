@@ -107,7 +107,7 @@ func expectedTarget(target *binding.Target, environment string) *control.Expecte
 func syncScope(access credential.Credential, value config.Config) linkRequest {
 	return linkRequest{
 		organization: credential.ClaimsOf(access.AccessToken).Organization, slug: value.Project, found: true, value: value,
-		requested: value.Target, preview: commandLine([]string{"link", value.Project, "--dry-run"}),
+		requested: value.Target, preview: linkCommand(value.Project, "", "--dry-run"),
 	}
 }
 
@@ -130,8 +130,7 @@ func (r *runner) syncTarget(ctx context.Context, access credential.Credential, v
 	case matches, value.Target == nil && dryRun:
 		return project, scope, nil
 	case value.Target != nil:
-		_, err = scope.bind()
-		return control.Project{}, scope, err
+		return control.Project{}, scope, scope.targetMismatch()
 	}
 	refusal := &problem{
 		code: "TARGET_CONFIRMATION_REQUIRED", exit: exitUsage, next: scope.preview, data: scope.data(),
@@ -874,15 +873,20 @@ func (p *pusher) apply(ctx context.Context, plan control.Plan, environment strin
 		Policy: p.policies[environment], ProjectSlug: p.value.Project, Writer: "config",
 		ExpectedTarget: expectedTarget(p.scope.requested, environment),
 	})
-	if refusal, ok := errors.AsType[*control.APIError](err); ok && refusal.Code == "PLAN_STALE" && p.scope.requested != nil {
-		// The server also gives this code to the retry of a deploy whose
-		// answer was lost.
-		return control.Deployment{}, &problem{
-			code: refusal.Code, exit: exitFailure, cause: err, next: p.command(false) + " --dry-run",
-			message: "the target or the policy changed after its plan; this deploy may have applied, so run " + p.command(false) + " --dry-run to read the state",
-		}
-	}
 	if err != nil {
+		// A lost answer can also return as PLAN_STALE on the client's
+		// retry. A new invocation would plan again, so never carry --yes
+		// over to it. Both policy and identity pushes deploy here.
+		if p.scope.requested != nil {
+			preview := p.command(false) + " --dry-run"
+			failure := classify(err, preview, environment)
+			refusal, ok := errors.AsType[*control.APIError](err)
+			if !ok || failure.code == "PLAN_STALE" || failure.exit == exitTemporary || refusal.Status >= 500 {
+				failure.next = preview
+				failure.message = "this deploy may have applied, so run " + preview + " to read the state"
+				return control.Deployment{}, failure
+			}
+		}
 		return control.Deployment{}, err
 	}
 	if environment != "production" {

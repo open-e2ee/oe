@@ -32,6 +32,14 @@ func (r *runner) readTarget(ctx context.Context, access credential.Credential, s
 	return project, target, nil
 }
 
+func linkCommand(slug, variable string, flags ...string) string {
+	args := append([]string{"link", slug}, flags...)
+	if variable != "" {
+		args = append(args, "--env-var", variable)
+	}
+	return commandLine(args)
+}
+
 // linkRequest is what decides whether oe link can bind a directory to the
 // target of a project read.
 type linkRequest struct {
@@ -58,10 +66,7 @@ func (l linkRequest) bind() (bool, error) {
 	}
 	switch {
 	case l.requested == nil && (current != nil || l.confirmation != ""):
-		return false, &problem{
-			code: "TARGET_UNVERIFIED", exit: exitFailure, data: l.data(),
-			message: fmt.Sprintf("the server does not name the target of project %s, so oe cannot verify it; nothing was changed", l.slug),
-		}
+		return false, l.targetMismatch()
 	case l.requested == nil:
 		return false, nil
 	case l.found && l.value.Format == config.FormatV2:
@@ -76,7 +81,22 @@ func (l linkRequest) bind() (bool, error) {
 	case !l.found && !l.existingEnv, l.confirmation != "", l.dryRun:
 		return true, nil
 	}
-	return refuse("TARGET_CONFIRMATION_REQUIRED", fmt.Sprintf("Review %s before linking this directory. Run %s. --yes cannot confirm the target.", l.describe(), l.preview))
+	return false, l.targetMismatch()
+}
+
+// A sync checks only its selected environments. It can never grant consent
+// to link a different target, even during a dry run.
+func (l linkRequest) targetMismatch() *problem {
+	if l.requested == nil {
+		return &problem{
+			code: "TARGET_UNVERIFIED", exit: exitFailure, data: l.data(),
+			message: fmt.Sprintf("the server does not name the target of project %s, so oe cannot verify it; nothing was changed", l.slug),
+		}
+	}
+	return &problem{
+		code: "TARGET_CONFIRMATION_REQUIRED", exit: exitUsage, next: l.preview, data: l.data(),
+		message: fmt.Sprintf("Review %s before linking this directory. Run %s. --yes cannot confirm the target.", l.describe(), l.preview),
+	}
 }
 
 // describe names the requested target for a person.

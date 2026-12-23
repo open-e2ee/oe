@@ -44,7 +44,12 @@ func TestProjectReadChecksTheBinding(t *testing.T) {
 		refused                     bool
 	}{
 		{name: "sandbox only", body: `{"projectHandle":"HANDLE",` + sandbox + `,` + inactive + `}`, handle: testHandle, sandbox: testVersion},
-		{name: "production only", body: `{"projectHandle":"HANDLE","production":{"state":"active","signalRelayUrl":"https://relay.example/p","environmentVersion":"VERSION"}}`, handle: testHandle, production: testVersion},
+		{name: "production only", body: `{"projectHandle":"HANDLE","production":{"state":"active","relayUrl":"https://relay.example/p","environmentVersion":"VERSION"}}`, handle: testHandle, production: testVersion},
+		{name: "missing production", body: `{"projectHandle":"HANDLE",` + sandbox + `}`, refused: true},
+		{name: "unknown production", body: `{"projectHandle":"HANDLE",` + sandbox + `,"production":{"state":"deleting"}}`, refused: true},
+		{name: "active production without a connection", body: `{"projectHandle":"HANDLE",` + sandbox + `,"production":{"state":"active","environmentVersion":"VERSION"}}`, refused: true},
+		{name: "inactive production with a connection", body: `{"projectHandle":"HANDLE",` + sandbox + `,"production":{"state":"inactive","relayUrl":"https://relay.example/p","environmentVersion":"VERSION"}}`, refused: true},
+		{name: "empty sandbox", body: `{"projectHandle":"HANDLE","sandbox":{},` + inactive + `}`, refused: true},
 		{name: "old server", body: `{"sandbox":{"relayUrl":"https://relay.example/s","revision":"7"},"production":{"state":"active","relayUrl":"https://relay.example/p","revision":"2"}}`},
 		{name: "short handle", body: `{"projectHandle":"project_short",` + sandbox + `}`, refused: true},
 		{name: "long handle", body: `{"projectHandle":"HANDLEA",` + sandbox + `}`, refused: true},
@@ -114,9 +119,9 @@ func TestProjectTargetNamesTheActiveEnvironments(t *testing.T) {
 	for _, test := range []struct{ name, body, want string }{
 		{"sandbox only", `{"projectHandle":"HANDLE","sandbox":{"relayUrl":"https://relay.example/s","environmentVersion":"VERSION"},"production":{"state":"inactive"}}`,
 			`{"version":1,"projectHandle":"HANDLE","sandboxVersion":"VERSION","productionVersion":null}`},
-		{"active production", `{"projectHandle":"HANDLE","sandbox":{"relayUrl":"https://relay.example/s","environmentVersion":"VERSION"},"production":{"state":"active","environmentVersion":"` + production + `"}}`,
+		{"active production", `{"projectHandle":"HANDLE","sandbox":{"relayUrl":"https://relay.example/s","environmentVersion":"VERSION"},"production":{"state":"active","relayUrl":"https://relay.example/p","environmentVersion":"` + production + `"}}`,
 			`{"version":1,"projectHandle":"HANDLE","sandboxVersion":"VERSION","productionVersion":"` + production + `"}`},
-		{"no sandbox", `{"projectHandle":"HANDLE","production":{"state":"active","environmentVersion":"VERSION"}}`, `null`},
+		{"no sandbox", `{"projectHandle":"HANDLE","production":{"state":"active","relayUrl":"https://relay.example/p","environmentVersion":"VERSION"}}`, `null`},
 		{"old server", `{"sandbox":{"relayUrl":"https://relay.example/s","revision":"7"}}`, `null`},
 	} {
 		t.Run(test.name, func(t *testing.T) {

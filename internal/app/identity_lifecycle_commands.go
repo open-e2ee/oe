@@ -46,7 +46,7 @@ func (r *runner) identityLifecycleCommand(ctx context.Context, args []string) er
 	if err != nil {
 		return err
 	}
-	address, current, err := r.readIdentityCurrent(ctx, configuration, identity.Lifecycle)
+	address, current, err := r.readIdentityCurrent(ctx, configuration, identity.Lifecycle, action == "target" || options.dryRun)
 	if err != nil {
 		return err
 	}

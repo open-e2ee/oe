@@ -217,6 +217,9 @@ func TestLinkNeverMovesABoundDirectoryToAnotherTargetWithoutItsConfirmation(t *t
 	if err := os.Remove(filepath.Join(directory, ".env.local")); err != nil {
 		t.Fatal(err)
 	}
+	if exit, preview := console.link(t, "chat", "--dry-run"); exit != 0 || preview.Next != "oe link chat" {
+		t.Fatalf("a fresh checkout needs the refresh command: exit=%d next=%q", exit, preview.Next)
+	}
 	if exit, result := console.link(t); exit != 0 {
 		t.Fatalf("oe link of the bound checkout gave exit=%d %#v", exit, result)
 	}
@@ -347,6 +350,29 @@ func TestLinkStopsWhenTheConfigChangesDuringTheRun(t *testing.T) {
 
 	console.onRead = func() {}
 	console.refuse(t, "TARGET_CONFIRMATION_STALE", "oe link chat --dry-run", confirmation)
+}
+
+func TestNewProtectsAnExistingConnectionWithoutAConfig(t *testing.T) {
+	server := startNewControl(t, func(int, map[string]any) (int, string) {
+		return http.StatusConflict, `{"code":"PROJECT_EXISTS"}`
+	})
+	store := credential.NewMemory()
+	storeSession(t, store, sessionToken())
+	for _, file := range environmentFiles {
+		directory := emptyDirectory(t, "chat")
+		path := filepath.Join(directory, file)
+		if err := os.WriteFile(path, []byte("OPEN_E2EE_SIGNAL_RELAY_URL="+otherURL+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		before := mustRead(t, path)
+		dependencies := Dependencies{API: server.api, Store: store, WorkingDir: directory, Getenv: environment(nil)}
+		exit, stdout, _ := run(t, dependencies, "--json", "new")
+		result := decodeEvent(t, []byte(stdout))
+		calls, _, _ := server.calls()
+		if exit != exitUsage || result.Code != "ALREADY_SET_UP" || result.Next != "oe link chat --dry-run" || len(calls) != 0 || !slices.Equal(before, mustRead(t, path)) {
+			t.Fatalf("%s: exit=%d code=%s next=%q creates=%d", file, exit, result.Code, result.Next, len(calls))
+		}
+	}
 }
 
 func TestNewBindsTheVerifiedSandboxWithoutAProjectRead(t *testing.T) {

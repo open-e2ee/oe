@@ -94,13 +94,9 @@ func (r *runner) link(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	preview := []string{"link", slug, "--dry-run"}
-	if *variable != "" {
-		preview = append(preview, "--env-var", *variable)
-	}
 	request := linkRequest{
 		organization: credential.ClaimsOf(access.AccessToken).Organization, slug: slug,
-		found: found, value: value, requested: requested, confirmation: *confirmation, dryRun: *dryRun, preview: commandLine(preview),
+		found: found, value: value, requested: requested, confirmation: *confirmation, dryRun: *dryRun, preview: linkCommand(slug, *variable, "--dry-run"),
 	}
 	if requested != nil {
 		request.token = requested.Confirmation(source, connection.Variable)
@@ -161,12 +157,8 @@ func (r *runner) link(ctx context.Context, args []string) error {
 	}
 	if found && attach && !bind && !*yes && !*dryRun {
 		if r.mode != output.Text || !r.canPrompt() {
-			retry := []string{"link", slug, "--yes"}
-			if *variable != "" {
-				retry = append(retry, "--env-var", *variable)
-			}
 			return &problem{
-				code: "CONFIRMATION_REQUIRED", exit: exitUsage, next: commandLine(retry),
+				code: "CONFIRMATION_REQUIRED", exit: exitUsage, next: linkCommand(slug, *variable, "--yes"),
 				message: fmt.Sprintf("%s links project %s; a link to %s rewrites the committed file, so it needs --yes", config.Filename, value.Project, slug),
 				data:    map[string]any{"config": config.Filename, "project": value.Project, "requested": slug},
 			}
@@ -306,17 +298,16 @@ func (r *runner) link(ctx context.Context, args []string) error {
 		if requested != nil {
 			message += " The target is " + request.describe() + "."
 		}
+		if requested != nil && requested.Equal(value.Target) && !bind && len(files) != 0 {
+			next = linkCommand(slug, *variable)
+		}
 		if bind && (found || request.existingEnv) {
 			if found {
 				message += fmt.Sprintf(" The current config names project %s (%s).", value.Project, describeTarget(value.Target))
 			} else {
 				message += " This directory already has environment files."
 			}
-			confirmed := []string{"link", slug, "--confirm-target", request.token}
-			if *variable != "" {
-				confirmed = append(confirmed, "--env-var", *variable)
-			}
-			next = commandLine(confirmed)
+			next = linkCommand(slug, *variable, "--confirm-target", request.token)
 			message += " Check it before you confirm it."
 		}
 		return r.out.SuccessNext("link", message, next, data)
