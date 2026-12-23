@@ -156,7 +156,9 @@ func (r *runner) orgSwitch(ctx context.Context, argument string) error {
 // credential and its session. The refresh spends the
 // old refresh token, so the one store.Set comes before the confirmation:
 // a failed confirmation still leaves a live session in the store. A WorkOS
-// demand for a new sign-in changes nothing.
+// demand for a new sign-in changes nothing. An uncertain refresh ends the
+// stored session. The switch stops when the stored session is no longer the
+// session of value.
 func (r *runner) switchOrganization(ctx context.Context, profile string, value credential.Credential, list control.OrganizationList, target control.Organization) (credential.Credential, control.Session, error) {
 	login := commandLine([]string{"auth", "login", "--organization", organizationArgument(list, target)})
 	if value.RefreshToken == "" {
@@ -165,7 +167,25 @@ func (r *runner) switchOrganization(ctx context.Context, profile string, value c
 			message: "the stored session has no refresh token, so it cannot switch the organization; run " + login,
 		}
 	}
-	token, err := r.api.RefreshAuthorization(ctx, value.RefreshToken, target.ID)
+	switched, err := r.sessions.Rotate(ctx, profile, value, func(current credential.Credential) (credential.Credential, error) {
+		token, err := r.api.RefreshAuthorization(ctx, current.RefreshToken, target.ID)
+		if errors.Is(err, control.ErrRefreshUncertain) {
+			return credential.Credential{}, fmt.Errorf("%w: %w", credential.ErrSessionEnded, err)
+		}
+		return credential.Credential{
+			AccessToken: token.AccessToken, ExpiresAt: token.ExpiresAt, RefreshToken: token.RefreshToken,
+			Generation: credential.NewGeneration(),
+		}, err
+	})
+	if errors.Is(err, credential.ErrNotFound) {
+		return credential.Credential{}, control.Session{}, &problem{
+			code: "AUTHENTICATION_REQUIRED", exit: exitAuthentication, next: login, cause: err,
+			message: "another oe command removed the stored session; run " + login,
+		}
+	}
+	if errors.Is(err, credential.ErrSessionChanged) || errors.Is(err, credential.ErrSessionBusy) || errors.Is(err, credential.ErrSessionLock) {
+		return credential.Credential{}, control.Session{}, sessionFailure(err)
+	}
 	if signIn, ok := errors.AsType[*control.SignInRequiredError](err); ok {
 		return credential.Credential{}, control.Session{}, &problem{
 			code: "ORGANIZATION_SIGN_IN_REQUIRED", exit: exitPersonAction, next: login, cause: err,
@@ -174,23 +194,16 @@ func (r *runner) switchOrganization(ctx context.Context, profile string, value c
 				target.Name, signIn.Reason, login),
 		}
 	}
-	if errors.Is(err, control.ErrSessionExpired) {
+	if errors.Is(err, control.ErrSessionExpired) || errors.Is(err, credential.ErrSessionEnded) {
 		return credential.Credential{}, control.Session{}, &problem{
 			code: "SESSION_EXPIRED", exit: exitAuthentication, next: login, cause: err,
-			message: "the WorkOS session expired; run " + login,
+			message: "oe could not renew the saved WorkOS session. Run " + login,
 		}
 	}
 	if err != nil {
 		return credential.Credential{}, control.Session{}, fmt.Errorf("switch to the organization %s: %w", target.Name, err)
 	}
-	switched := credential.Credential{
-		AccessToken: token.AccessToken, ExpiresAt: token.ExpiresAt,
-		RefreshToken: token.RefreshToken, Source: "keychain",
-		ProtectionBypass: value.ProtectionBypass,
-	}
-	if err := r.store.Set(profile, switched); err != nil {
-		return credential.Credential{}, control.Session{}, err
-	}
+	r.session = switched
 	identity, err := r.api.Session(ctx, control.CredentialRequest{AccessToken: switched.AccessToken})
 	if err != nil {
 		return credential.Credential{}, control.Session{}, err

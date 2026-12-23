@@ -32,6 +32,8 @@ var purchaseIDPattern = regexp.MustCompile(`^purchase_[A-Za-z0-9_-]{43}$`)
 
 // upgradeOptions are the parsed arguments of oe project upgrade.
 type upgradeOptions struct {
+	// Keep the control profile and agent restrictions on every next command.
+	global  []string
 	project string
 	plan    string
 	dryRun  bool
@@ -52,16 +54,24 @@ type upgradeOptions struct {
 // command writes the command line of these options without the quote token,
 // so a next can name it. extra flags follow the plan.
 func (o upgradeOptions) command(extra ...string) string {
-	args := []string{"project", "upgrade", o.project, "--plan", o.plan}
+	args := append([]string{}, o.global...)
+	args = append(args, "project", "upgrade")
+	if o.project != "" {
+		args = append(args, o.project)
+	}
+	args = append(args, "--plan", o.plan)
 	return commandLine(append(args, extra...))
 }
 
 // dryRunCommand quotes the plan again.
 func (o upgradeOptions) dryRunCommand() string { return o.command("--dry-run") }
 
-// retryCommand repeats the run without the quote token. A run with a token
-// quotes again, so its charge confirmation stays.
+// A private quote cannot travel in a suggested command. Its charge approval
+// cannot stand in for it, even if another project would cost the same.
 func (o upgradeOptions) retryCommand() string {
+	if o.quote != "" || o.project == "" {
+		return o.dryRunCommand()
+	}
 	var extra []string
 	if o.dryRun {
 		extra = append(extra, "--dry-run")
@@ -135,12 +145,21 @@ func (r *runner) parseUpgrade(args []string) (upgradeOptions, error) {
 		// charge, nor how many decimal places the currency has.
 		return upgradeOptions{}, usageError("project", "--quote needs --confirm-charge with the currency of the quote, such as --confirm-charge 49.00usd")
 	}
+	if r.controlURL != defaultControlURL {
+		options.global = append(options.global, "--control-url", r.controlURL)
+	}
+	if r.agentExplicit {
+		options.global = append(options.global, "--agent=yes")
+	}
 	if len(positional) == 1 {
 		options.project = positional[0]
 	} else {
 		_, value, err := r.loadConfig()
 		if err != nil {
-			return upgradeOptions{}, err
+			if r.mode == output.JSON {
+				options.global = append(options.global, "--json")
+			}
+			return upgradeOptions{}, classify(err, options.retryCommand(), r.environment)
 		}
 		options.project = value.Project
 	}
@@ -157,10 +176,10 @@ func (r *runner) projectUpgrade(ctx context.Context, args []string) error {
 	}
 	access, err := r.access(ctx, "project:read", false)
 	if err != nil {
-		return err
+		return r.upgradeFailure(err, options, r.planPage(control.ProjectPlans{}, options.plan))
 	}
 	if _, err := r.getProject(ctx, access, options.project); err != nil {
-		return err
+		return r.upgradeFailure(err, options, r.planPage(control.ProjectPlans{}, options.plan))
 	}
 	request := control.CredentialRequest{AccessToken: access.AccessToken}
 	plans, err := r.api.ProjectPlans(ctx, request, options.project)
@@ -521,7 +540,8 @@ func (r *runner) readPlanChange(ctx context.Context, access *credential.Credenti
 }
 
 // refreshedAccess renews a stored session that nears its expiry during a
-// wait. A credential from the environment stays as it is.
+// wait. A credential from the environment stays as it is. access refuses a
+// session that is not the session of the run.
 func (r *runner) refreshedAccess(ctx context.Context, access credential.Credential) (credential.Credential, error) {
 	if access.Source == "environment" || access.RefreshToken == "" || !credentialNeedsRefresh(access, r.now()) {
 		return access, nil
@@ -589,7 +609,10 @@ var (
 // upgradeFailure gives a refusal of a plan route the exit and the guidance of
 // its code. No next or message names the quote token.
 func (r *runner) upgradeFailure(err error, options upgradeOptions, page string) error {
-	if _, ok := errors.AsType[*problem](err); ok {
+	if known, ok := errors.AsType[*problem](err); ok {
+		if known.exit == exitTemporary && known.next == "" {
+			known.next = options.retryCommand()
+		}
 		return err
 	}
 	failure := classify(err, options.retryCommand(), r.environment)

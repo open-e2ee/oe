@@ -198,6 +198,48 @@ func noTokenIn(t *testing.T, outputs ...string) {
 	}
 }
 
+func TestProjectUpgradeRetryKeepsTheQuotePrivate(t *testing.T) {
+	s := newTerminals(t)
+	s.expiring(time.Hour)
+	api := &fakeAPI{getProject: func(context.Context, control.CredentialRequest, string) (control.Project, error) {
+		return control.Project{}, &control.APIError{Status: http.StatusServiceUnavailable}
+	}}
+	exit, stdout, stderr := run(t, Dependencies{API: api, Store: s.store, Getenv: environment(nil)}, "--json", "project", "upgrade", upgradeSlug, "--plan", upgradeTarget, "--quote", upgradeQuoteToken, "--confirm-charge", "53.90usd")
+	noTokenIn(t, stdout, stderr)
+	result := decodeEvent(t, []byte(stdout))
+	if exit != exitTemporary || result.Next != "oe project upgrade "+upgradeSlug+" --plan "+upgradeTarget+" --dry-run" {
+		t.Errorf("invalid retry: exit=%d next=%q", exit, result.Next)
+	}
+	const host = "https://other.example.test"
+	profile, err := credential.Profile(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.Set(profile, s.stored()); err != nil {
+		t.Fatal(err)
+	}
+	exit, stdout, stderr = run(t, Dependencies{API: api, Store: s.store, Getenv: environment(nil)}, "--control-url", host, "--agent=yes", "project", "upgrade", upgradeSlug, "--plan", upgradeTarget, "--quote", upgradeQuoteToken, "--confirm-charge", "53.90usd")
+	noTokenIn(t, stdout, stderr)
+	retry := decodeEvent(t, []byte(stdout))
+	if exit != exitTemporary || retry.Next != "oe --control-url "+host+" --agent=yes project upgrade "+upgradeSlug+" --plan "+upgradeTarget+" --dry-run" {
+		t.Errorf("retry lost its profile or caller: exit=%d next=%q", exit, retry.Next)
+	}
+}
+
+func TestProjectUpgradeConfigRetryKeepsTheQuotePrivate(t *testing.T) {
+	deps := Dependencies{WorkingDir: initializedProject(t, upgradeSlug), Store: credential.NewMemory(), Getenv: environment(nil)}
+	t.Setenv("PATH", t.TempDir()) // Fail before the command has resolved the project.
+	for _, quote := range [][]string{{"--quote", upgradeQuoteToken}, {"-quote=" + upgradeQuoteToken}, {"--quote", "--json", upgradeQuoteToken}} {
+		args := append([]string{"--json", "project", "upgrade", "--plan", upgradeTarget}, quote...)
+		exit, stdout, stderr := run(t, deps, append(args, "--confirm-charge", "53.90usd")...)
+		noTokenIn(t, stdout, stderr)
+		refusal := decodeEvent(t, []byte(stdout))
+		if exit != exitPersonAction || refusal.Code != "NODE_REQUIRED" || refusal.Next != "oe --json project upgrade --plan "+upgradeTarget+" --dry-run" {
+			t.Errorf("unexpected configuration retry: exit=%d code=%q next=%q", exit, refusal.Code, refusal.Next)
+		}
+	}
+}
+
 func TestProjectUpgradeDryRunNamesTheTokenOnlyInJSONData(t *testing.T) {
 	console := newUpgradeConsole(t)
 	exit, stdout, stderr := console.upgrade(t, nil, "--json", "--dry-run")

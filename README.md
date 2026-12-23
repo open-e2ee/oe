@@ -409,6 +409,23 @@ When no person approves the device in time, the login fails with
 give the person the new URL and code. `--timeout` sets the wait. The wait ends
 earlier when the code expires.
 
+Several `oe` commands can run at the same time, in any directory. A logout, a
+login, or an organization switch stays in effect when an older command ends
+later. The older command stores nothing and stops with `SESSION_CHANGED`, exit
+1, and `next` is `oe auth status`. Check the session before you run the
+command again, because it can be in another organization. `SESSION_BUSY`, exit
+6, means that another command held the session lock for 30 seconds. If you
+see `SESSION_LOCK_FAILED`, exit 1, check that your user configuration
+directory is writable. Neither lock failure changes the stored session.
+
+If `oe` loses a refresh reply or cannot save the new session, run
+`oe auth login` again. The service may have already retired your previous
+token. A private file in your user configuration
+directory holds a fingerprint of the token during a refresh. After an
+interruption it prevents the next command from reusing that token. Commands
+on the same machine share this protection when they use the same configuration
+directory.
+
 The organization accepts the terms once. When `data.terms` is `required`, show
 the person the URL of each document in `data.documents`, and run
 `oe auth login --accept-terms` only after the person agrees. With a stored
@@ -630,8 +647,10 @@ fails with `CHARGE_CONFIRMATION_MISMATCH`, exit 2, and buys nothing.
 of a dry run, and needs `--confirm-charge` with the currency, such as
 `--confirm-charge 53.90usd`. `data.quote` of the dry run is that token. Keep it
 private, because it confirms the purchase. The control API compares the charge
-with the quote, and the same token always names the same purchase. After a
-purchase, `oe` waits for the plan change for at most `--timeout`, 5 minutes by
+with the quote, and the same token always names the same purchase. If a retry
+would lose that quote, `next` offers a new dry run. Check the project and
+the new price before confirming. After a purchase, `oe` waits for the plan
+change for at most `--timeout`, 5 minutes by
 default. At the end of the wait, the run fails with `PURCHASE_PENDING`, exit 6,
 and the purchase goes on.
 
@@ -692,6 +711,12 @@ Each project has one writer mode:
 
 - `config` makes the repository the desired-state writer.
 - `console` makes the console the desired-state writer.
+
+Commands that refresh, replace, or remove the stored session take an advisory
+lock for that control URL. The lock files are in `open-e2ee/sessions` in the
+configuration directory of the OS user, and they hold no credential. A command
+that uses `OPEN_E2EE_ACCESS_TOKEN`, or a stored session that needs no refresh,
+writes no lock file.
 
 Local mutation commands take an advisory project lock on `.open-e2ee.lock`, an
 empty file next to `open-e2ee.config.ts`. The file stays after the command, and

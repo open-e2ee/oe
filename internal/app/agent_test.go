@@ -33,7 +33,22 @@ func TestMain(m *testing.M) {
 	defaultOpenURL = func(target string) error {
 		panic("a test reached the real browser opener with " + target + "; pass Dependencies.OpenURL")
 	}
-	m.Run()
+	// The session locks go to the configuration directory of the person, so
+	// every test uses a temporary one. A child process of a test keeps the
+	// directory of its parent.
+	if os.Getenv(sessionFileVariable) != "" {
+		os.Exit(m.Run())
+	}
+	home, err := os.MkdirTemp("", "oe-app-test")
+	if err != nil {
+		panic(err)
+	}
+	for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "APPDATA", "LOCALAPPDATA"} {
+		os.Setenv(name, home)
+	}
+	exit := m.Run()
+	os.RemoveAll(home)
+	os.Exit(exit)
 }
 
 type event struct {

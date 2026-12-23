@@ -143,6 +143,72 @@ func TestRefreshClassifiesInvalidGrantAsExpiredSession(t *testing.T) {
 	}
 }
 
+func TestRefreshSendsATokenAgainOnlyAfterAReplyThatRefusesIt(t *testing.T) {
+	reply := func(status int, body string) http.HandlerFunc {
+		return func(response http.ResponseWriter, _ *http.Request) {
+			response.WriteHeader(status)
+			io.WriteString(response, body)
+		}
+	}
+	for name, test := range map[string]struct {
+		answer      http.HandlerFunc
+		unreachable bool
+		requests    int32
+		uncertain   bool
+	}{
+		"lost reply":         {answer: func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }, requests: 1, uncertain: true},
+		"no refresh token":   {answer: reply(http.StatusOK, `{"access_token":"`+testAccessToken()+`"}`), requests: 1, uncertain: true},
+		"undecodable access": {answer: reply(http.StatusOK, `{"access_token":"reply-secret","refresh_token":"refresh-two"}`), requests: 1, uncertain: true},
+		"redirect": {answer: func(response http.ResponseWriter, request *http.Request) {
+			http.Redirect(response, request, "/redirected", http.StatusTemporaryRedirect)
+		}, requests: 1, uncertain: true},
+		"truncated reply": {answer: func(response http.ResponseWriter, _ *http.Request) {
+			response.Header().Set("Content-Length", "500")
+			io.WriteString(response, `{"access_token":"reply-secret`)
+		}, requests: 1, uncertain: true},
+		"rate limit":            {answer: reply(http.StatusTooManyRequests, `{}`), requests: 3},
+		"issuer refusal":        {answer: reply(http.StatusServiceUnavailable, `{"error":"temporarily_unavailable"}`), requests: 3},
+		"gateway error":         {answer: reply(http.StatusServiceUnavailable, `{}`), requests: 1, uncertain: true},
+		"timed out":             {answer: reply(http.StatusRequestTimeout, ""), requests: 1, uncertain: true},
+		"connection not opened": {unreachable: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var requests atomic.Int32
+			var server *httptest.Server
+			server = httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+				if request.URL.Path == "/v1/auth/configuration" {
+					if test.unreachable {
+						response.Header().Set("Connection", "close")
+						server.Listener.Close()
+					}
+					json.NewEncoder(response).Encode(authConfiguration{
+						ClientID: "client_test", DeviceAuthorizationEndpoint: server.URL + "/user_management/authorize/device",
+						SchemaVersion: 1, TokenEndpoint: server.URL + "/user_management/authenticate",
+					})
+					return
+				}
+				requests.Add(1)
+				test.answer(response, request)
+			}))
+			defer server.Close()
+			client, err := New(server.URL, server.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = client.RefreshAuthorization(context.Background(), "refresh-one", "org_target")
+			if requests.Load() != test.requests {
+				t.Errorf("sent the refresh token %d times, want %d", requests.Load(), test.requests)
+			}
+			if errors.Is(err, ErrRefreshUncertain) != test.uncertain || IsTransient(err) == test.uncertain {
+				t.Errorf("uncertain=%t transient=%t, want uncertain=%t: %v", errors.Is(err, ErrRefreshUncertain), IsTransient(err), test.uncertain, err)
+			}
+			if err == nil || strings.Contains(err.Error(), "refresh-") || strings.Contains(err.Error(), "reply-secret") {
+				t.Errorf("the failure is missing or shows a token: %v", err)
+			}
+		})
+	}
+}
+
 func TestRefreshSendsTheOrganizationOnlyWhenSet(t *testing.T) {
 	var forms []map[string][]string
 	var server *httptest.Server

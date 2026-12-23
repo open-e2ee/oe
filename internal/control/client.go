@@ -97,6 +97,10 @@ var (
 	// ErrAuthorizationExpired is a device code that expired before a person
 	// approved it.
 	ErrAuthorizationExpired = errors.New("browser authorization expired")
+	// ErrRefreshUncertain is a refresh that the service may have accepted
+	// without giving a usable session. The refresh token can be spent, so no
+	// caller may send it again. It carries no detail of the reply.
+	ErrRefreshUncertain = errors.New("the result of the session refresh is unknown")
 )
 
 // ErrOrganizationsNotAvailable is a control API that does not list
@@ -213,6 +217,9 @@ func (c *Client) PollAuthorization(ctx context.Context, authorization Authorizat
 // RefreshAuthorization trades refreshToken for a new token pair. With an
 // organizationID, the refresh grant also moves the session to that
 // organization. The form carries organization_id only when it is set.
+//
+// The service can rotate the token. Retry only after a definite refusal or
+// a failed dial. A lost reply or unusable session is ErrRefreshUncertain.
 func (c *Client) RefreshAuthorization(ctx context.Context, refreshToken, organizationID string) (Token, error) {
 	var configuration authConfiguration
 	if err := c.do(ctx, http.MethodGet, "/v1/auth/configuration", CredentialRequest{}, nil, &configuration); err != nil {
@@ -236,13 +243,13 @@ func (c *Client) RefreshAuthorization(ctx context.Context, refreshToken, organiz
 		var response oauthTokenResponse
 		err := c.doForm(ctx, configuration.TokenEndpoint, form, &response)
 		if err == nil {
-			return token(response)
+			issued, err := token(response)
+			if err != nil {
+				return Token{}, ErrRefreshUncertain
+			}
+			return issued, nil
 		}
-		var requestError *oauthRequestError
-		if !errors.As(err, &requestError) || !requestError.transient {
-			return Token{}, sanitizeCredentialError(err, refreshToken)
-		}
-		if attempt == 2 {
+		if failure, ok := errors.AsType[*oauthRequestError](err); !ok || !failure.transient || attempt == 2 {
 			return Token{}, sanitizeCredentialError(err, refreshToken)
 		}
 		delay := time.Duration(250*(1<<attempt)) * time.Millisecond
@@ -289,8 +296,19 @@ func (c *Client) doForm(ctx context.Context, endpoint string, form url.Values, o
 	}
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	response, err := c.http.Do(request)
+	refresh := form.Get("grant_type") == "refresh_token"
+	client := c.http
+	if refresh {
+		// Following a redirect can send the same refresh token twice.
+		direct := *client
+		direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &direct
+	}
+	response, err := client.Do(request)
 	if err != nil {
+		if connection, ok := errors.AsType[*net.OpError](err); refresh && (!ok || connection.Op != "dial") {
+			return ErrRefreshUncertain
+		}
 		return &oauthRequestError{transient: true}
 	}
 	defer response.Body.Close()
@@ -298,6 +316,12 @@ func (c *Client) doForm(ctx context.Context, endpoint string, form url.Values, o
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		var failure oauthErrorResponse
 		_ = json.NewDecoder(limited).Decode(&failure)
+		// A gateway can fail after the issuer exchanged the token. An
+		// explicit OAuth refusal still allows the normal retry.
+		if refresh && (response.StatusCode < 400 || response.StatusCode == http.StatusRequestTimeout ||
+			response.StatusCode >= 500 && failure.Error != "temporarily_unavailable") {
+			return ErrRefreshUncertain
+		}
 		if reason := failure.signInReason(); reason != "" {
 			return &SignInRequiredError{Reason: reason}
 		}
@@ -322,6 +346,9 @@ func (c *Client) doForm(ctx context.Context, endpoint string, form url.Values, o
 		}
 	}
 	if err := json.NewDecoder(limited).Decode(output); err != nil {
+		if refresh {
+			return ErrRefreshUncertain
+		}
 		return fmt.Errorf("decode authentication response: %w", err)
 	}
 	return nil

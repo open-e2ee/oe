@@ -260,13 +260,15 @@ func (r *runner) localTarget() (localTarget, error) {
 func (r *runner) waitForFirstMessage(ctx context.Context, access credential.Credential, project string, target localTarget, baseline control.Activation, timeout time.Duration) error {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	organization := sessionClaimsOf(access.AccessToken).Organization
+	organization := credential.ClaimsOf(access.AccessToken).Organization
 	poll := func() (control.Activation, error) {
+		// The wait accepts a new session of the same organization.
+		r.session = credential.Credential{}
 		current, err := r.access(waitCtx, "", false)
 		if err != nil {
 			return control.Activation{}, err
 		}
-		if sessionClaimsOf(current.AccessToken).Organization != organization {
+		if credential.ClaimsOf(current.AccessToken).Organization != organization {
 			return control.Activation{}, waitInvalidated("the session moved to another organization")
 		}
 		request := control.CredentialRequest{AccessToken: current.AccessToken, SingleAttempt: true}
@@ -300,7 +302,8 @@ func (r *runner) waitForFirstMessage(ctx context.Context, access credential.Cred
 		switch {
 		case err != nil && waitCtx.Err() != nil:
 			return firstMessageTimeout(ctx, waitCtx, timeout, err, failure)
-		case control.IsTransient(err):
+		case control.IsTransient(err), errors.Is(err, credential.ErrSessionChanged), errors.Is(err, credential.ErrSessionBusy):
+			// After a session change, the next poll reads the new session.
 			failures++
 			failure = err
 			continue
@@ -320,7 +323,7 @@ func (r *runner) waitForFirstMessage(ctx context.Context, access credential.Cred
 				return err
 			}
 			latest, err := credential.Resolve(r.store, profile, r.getenv)
-			if err != nil || sessionClaimsOf(latest.AccessToken).Organization != organization {
+			if err != nil || credential.ClaimsOf(latest.AccessToken).Organization != organization {
 				return waitInvalidated("the session changed while checking the acknowledgment")
 			}
 			if err := waitCtx.Err(); err != nil {

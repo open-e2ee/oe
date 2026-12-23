@@ -992,7 +992,7 @@ func TestAuthLoginOrganizationSwitchesAfterTheDeviceFlow(t *testing.T) {
 		t.Fatalf("the switch refreshed %v", refreshes)
 	}
 	profile, _ := credential.Profile(server.controlURL())
-	if stored, err := store.Get(profile); err != nil || stored.RefreshToken != "refresh-org_beta" || sessionClaimsOf(stored.AccessToken).Organization != "org_beta" {
+	if stored, err := store.Get(profile); err != nil || stored.RefreshToken != "refresh-org_beta" || credential.ClaimsOf(stored.AccessToken).Organization != "org_beta" {
 		t.Fatalf("the store does not hold the switched session: %v", err)
 	}
 }
