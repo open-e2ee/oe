@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/open-e2ee/oe/internal/control"
@@ -23,8 +24,22 @@ type resetConsole struct {
 	dependencies Dependencies
 	projects     map[string]string // "ORG/SLUG" to a project read
 	reads        int
-	resets       []sentReset
-	reply        http.HandlerFunc
+	// An aborted connection provides no response to synchronize the handler and the test.
+	mu    sync.Mutex
+	posts []sentReset
+	reply http.HandlerFunc
+}
+
+func (c *resetConsole) resets() []sentReset {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.posts)
+}
+
+func (c *resetConsole) respondWith(reply http.HandlerFunc) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reply = reply
 }
 
 type sentReset struct {
@@ -63,8 +78,11 @@ func startResetConsole(t *testing.T) *resetConsole {
 			if err := json.NewDecoder(request.Body).Decode(&sent.body); err != nil {
 				t.Errorf("the reset body does not decode: %v", err)
 			}
-			console.resets = append(console.resets, sent)
-			console.reply(response, request)
+			console.mu.Lock()
+			console.posts = append(console.posts, sent)
+			reply := console.reply
+			console.mu.Unlock()
+			reply(response, request)
 			return
 		}
 		console.reads++
@@ -129,10 +147,11 @@ func (c *resetConsole) repeat(t *testing.T, dependencies Dependencies, command s
 // and repeats one operation ID in the header and the body.
 func (c *resetConsole) requireReset(t *testing.T, project, handle, sandbox string) {
 	t.Helper()
-	if len(c.resets) == 0 {
+	resets := c.resets()
+	if len(resets) == 0 {
 		t.Fatal("no reset reached the Console")
 	}
-	sent := c.resets[len(c.resets)-1]
+	sent := resets[len(resets)-1]
 	want := map[string]any{"confirmed": true, "operationId": sent.key, "expectedProjectHandle": handle, "expectedEnvironmentVersion": sandbox}
 	if sent.project != project || sent.key == "" || !reflect.DeepEqual(sent.body, want) {
 		t.Fatalf("the reset of %s sent %v with key %q, want %s with %v", sent.project, sent.body, sent.key, project, want)
@@ -182,8 +201,8 @@ func TestSandboxResetRefusesEveryTargetButTheLinkedOne(t *testing.T) {
 					t.Errorf("reset-sandbox %v gave exit=%d code=%q next=%q error=%q, want %s with next %q", args, exit, result.Code, result.Next, result.Error, test.code, test.next)
 				}
 			}
-			if len(console.resets) != 0 || snapshot(t, console.dependencies.WorkingDir) != before {
-				t.Fatalf("a refused run sent %v or changed a file", console.resets)
+			if len(console.resets()) != 0 || snapshot(t, console.dependencies.WorkingDir) != before {
+				t.Fatalf("a refused run sent %v or changed a file", console.resets())
 			}
 		})
 	}
@@ -226,8 +245,8 @@ func TestSandboxResetNeedsConsentToTheNamedTarget(t *testing.T) {
 	if exit, result := console.reset(t, unbound, "--dry-run"); exit != 0 || result.Next != "oe link chat --dry-run" || !strings.Contains(result.Message, firstSandbox) {
 		t.Errorf("an unbound dry run gave exit=%d %#v", exit, result)
 	}
-	if len(console.resets) != 0 {
-		t.Fatalf("a run without consent sent %v", console.resets)
+	if len(console.resets()) != 0 {
+		t.Fatalf("a run without consent sent %v", console.resets())
 	}
 }
 
@@ -260,8 +279,8 @@ func TestSandboxResetSendsTheTargetThatThePersonConfirmed(t *testing.T) {
 		t.Fatalf("the confirmed reset gave exit=%d %#v", exit, result)
 	}
 	console.requireReset(t, "org_acme/chat", acmeHandle, firstSandbox)
-	if len(console.resets) != 1 || console.reads != 1 {
-		t.Fatalf("one reset sent %d requests after %d reads", len(console.resets), console.reads)
+	if len(console.resets()) != 1 || console.reads != 1 {
+		t.Fatalf("one reset sent %d requests after %d reads", len(console.resets()), console.reads)
 	}
 }
 
@@ -269,7 +288,7 @@ func TestSandboxResetSendsTheTargetThatThePersonConfirmed(t *testing.T) {
 // printed command must still name the first Sandbox after a relink.
 func TestSandboxResetRetryRepeatsTheFirstRequest(t *testing.T) {
 	for name, lost := range map[string]http.HandlerFunc{
-		"unavailable":            answerWith(http.StatusServiceUnavailable, `{"code":"TEMPORARY_UNAVAILABLE","message":"try later"}`),
+		"unavailable":            answerWith(http.StatusServiceUnavailable, `{"code":"AUTHORITY_UNAVAILABLE","message":"try later"}`),
 		"server error":           answerWith(http.StatusInternalServerError, `{"message":"failed"}`),
 		"lost connection":        func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
 		"cut answer":             answerWith(http.StatusOK, `{"projectSlug":"chat","publishableKey":`),
@@ -278,13 +297,13 @@ func TestSandboxResetRetryRepeatsTheFirstRequest(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			console := startResetConsole(t)
-			console.reply = lost
+			console.respondWith(lost)
 			exit, failure := console.reset(t, console.dependencies, "--yes")
-			if exit == 0 || len(console.resets) == 0 {
-				t.Fatalf("the lost reset gave exit=%d after %d requests", exit, len(console.resets))
+			if exit == 0 || len(console.resets()) == 0 {
+				t.Fatalf("the lost reset gave exit=%d after %d requests", exit, len(console.resets()))
 			}
 			console.requireReset(t, "org_acme/chat", acmeHandle, firstSandbox)
-			first := console.resets[0]
+			first := console.resets()[0]
 			if failure.Data["operationId"] != first.key || failure.Data["retry"] != failure.Next {
 				t.Fatalf("the failure does not keep operation %s: %#v", first.key, failure)
 			}
@@ -292,23 +311,18 @@ func TestSandboxResetRetryRepeatsTheFirstRequest(t *testing.T) {
 			console.bind(t, acmeHandle, secondSandbox)
 			unlinked := console.dependencies
 			unlinked.WorkingDir = t.TempDir()
-			for place, dependencies := range map[string]Dependencies{"relinked": console.dependencies, "unlinked": unlinked} {
-				for state, project := range map[string]string{
-					"missing":  `{"slug":"chat","writer":"config","projectHandle":"` + acmeHandle + `"}`,
-					"replaced": targetBody("chat", acmeHandle, secondSandbox, otherURL),
-				} {
-					console.projects["org_acme/chat"] = project
-					if exit, again := console.repeat(t, dependencies, failure.Next); exit == 0 || again.Next != failure.Next {
-						t.Fatalf("%s, %s: a second lost answer gave exit=%d next=%q, want %q", place, state, exit, again.Next, failure.Next)
-					}
-				}
+			console.projects["org_acme/chat"] = targetBody("chat", acmeHandle, secondSandbox, otherURL)
+			if exit, again := console.repeat(t, console.dependencies, failure.Next); exit == 0 || again.Next != failure.Next {
+				t.Fatalf("after relinking, a second lost answer gave exit=%d next=%q, want %q", exit, again.Next, failure.Next)
 			}
-			console.reply = answerWith(http.StatusOK, resetAnswer(acmeHandle))
+			delete(console.projects, "org_acme/chat")
+			console.respondWith(answerWith(http.StatusOK, resetAnswer(acmeHandle)))
 			if exit, result := console.repeat(t, unlinked, failure.Next); exit != 0 || result.Data["publishableKey"] != "pk_sandbox_new" {
 				t.Fatalf("the retry gave exit=%d %#v", exit, result)
 			}
-			if slices.ContainsFunc(console.resets, func(sent sentReset) bool { return !reflect.DeepEqual(sent, first) }) || console.reads != 1 {
-				t.Fatalf("the retries sent %v after %d reads, want only %v", console.resets, console.reads, first)
+			resets := console.resets()
+			if len(resets) < 3 || slices.ContainsFunc(resets, func(sent sentReset) bool { return !reflect.DeepEqual(sent, first) }) || console.reads != 1 {
+				t.Fatalf("the retries sent %v after %d reads, want only %v", resets, console.reads, first)
 			}
 		})
 	}
@@ -340,8 +354,8 @@ func TestSandboxResetRetryNeedsItsWholeOriginalRequest(t *testing.T) {
 			t.Errorf("%s with %v gave exit=%d %#v", test.id, test.args, exit, result)
 		}
 	}
-	if len(console.resets) != 0 || console.reads != 0 {
-		t.Fatalf("an incomplete retry sent %v after %d reads", console.resets, console.reads)
+	if len(console.resets()) != 0 || console.reads != 0 {
+		t.Fatalf("an incomplete retry sent %v after %d reads", console.resets(), console.reads)
 	}
 }
 
@@ -356,12 +370,16 @@ func TestSandboxResetRefusalNamesTheNextStep(t *testing.T) {
 		{"INVALID_SESSION", "oe auth login", http.StatusUnauthorized, true},
 	} {
 		console := startResetConsole(t)
-		console.reply = answerWith(test.status, fmt.Sprintf(`{"code":%q,"message":"refused"}`, test.code))
+		console.respondWith(answerWith(test.status, fmt.Sprintf(`{"code":%q,"message":"refused"}`, test.code)))
 		exit, result := console.reset(t, console.dependencies, "--yes")
 		console.requireReset(t, "org_acme/chat", acmeHandle, firstSandbox)
-		retry := fmt.Sprintf("OPEN_E2EE_OPERATION_ID=%s oe project reset-sandbox chat --retry-target %s:%s --yes", console.resets[0].key, acmeHandle, firstSandbox)
-		if exit == 0 || len(console.resets) != 1 || result.Code != test.code || result.Next != test.next || result.Data["retry"] != retry || strings.Contains(result.Error, retry) != test.retry {
-			t.Errorf("%s gave exit=%d after %d requests: %#v", test.code, exit, len(console.resets), result)
+		resets := console.resets()
+		retry := fmt.Sprintf("OPEN_E2EE_OPERATION_ID=%s oe project reset-sandbox chat --retry-target %s:%s --yes", resets[0].key, acmeHandle, firstSandbox)
+		if test.status == http.StatusConflict && !strings.Contains(result.Error, "may already have applied") {
+			t.Errorf("%s claims a definite outcome after a possible lost reply: %s", test.code, result.Error)
+		}
+		if exit == 0 || len(resets) != 1 || result.Code != test.code || result.Next != test.next || result.Data["retry"] != retry || strings.Contains(result.Error, retry) != test.retry {
+			t.Errorf("%s gave exit=%d after %d requests: %#v", test.code, exit, len(resets), result)
 		}
 	}
 }

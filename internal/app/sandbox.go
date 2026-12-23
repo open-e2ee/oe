@@ -198,7 +198,7 @@ func sandboxResetFailure(err error, slug, operationID string, target *control.Ex
 	switch {
 	case failure.code == "PLAN_STALE" || failure.code == "CONTROL_CONFLICT":
 		failure.next = linkCommand(slug, "", "--dry-run")
-		failure.message += fmt.Sprintf(". The server refused to reset the Sandbox that this directory or retry names. Run %s to review the current target. A server that cannot check the target also refuses, and oe never resets without that check", failure.next)
+		failure.message = fmt.Sprintf("Console could not confirm the reset. An earlier attempt may already have applied. Run %s to check the current Sandbox before you confirm another reset", failure.next)
 	case !refused || failure.exit == exitTemporary || refusal.Status >= http.StatusInternalServerError:
 		failure.next = retry
 		failure.message += ". This reset may have applied. Run the retry command to get its result; it cannot reset a newer Sandbox: " + retry
