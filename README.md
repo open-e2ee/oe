@@ -144,6 +144,30 @@ input, even for a preview or a status check.
 
 An older Console may omit the target. An unbound checkout can still work
 with that Console. A bound checkout refuses the downgrade.
+`oe project reset-sandbox` always needs a bound checkout and a Console that
+checks the target.
+
+### Reset a Sandbox
+
+`oe project reset-sandbox` permanently deletes Sandbox accounts, devices and
+queued messages, and replaces the Sandbox connection. Production stays
+untouched. Run it in the checkout that is bound to the project:
+
+1. Run `oe project reset-sandbox --dry-run`. Check the organization, project
+   handle and Sandbox version.
+2. Run `oe project reset-sandbox` and answer the prompt. An unattended run
+   needs `--yes`, which accepts the data loss but no other target.
+3. Run `next`, which previews the new target. Bind it, then commit the config.
+
+The reset names the project handle and the Sandbox version of the config. It
+sends nothing when the signed-in organization, the project or the Sandbox
+differs, or when `PROJECT` is not the linked project.
+
+If the answer is lost, run the command in `data.retry`. It repeats the same
+operation for the same Sandbox, from any directory and after a new link. The
+server returns the first result and does not reset a newer Sandbox. Do not
+write this command yourself: `OPEN_E2EE_OPERATION_ID` without the
+`--retry-target` of that reset is a usage error.
 
 For Sandbox, `oe doctor` reads one Sandbox snapshot, so an outage of
 Production or billing does not stop it. `data.firstDevice` and
@@ -197,6 +221,7 @@ oe project show         read a project and the state of each environment
 oe project usage        show the current billing-period Relay usage of one environment
 oe project capacity     show current registered Sandbox accounts and reserved slots
 oe project connection   print the Relay connection URL of one environment
+oe project reset-sandbox  delete the data of the linked Sandbox and replace its connection; --dry-run changes nothing
 oe project upgrade      quote a paid plan for a project, or buy it for a person; --dry-run buys nothing
 oe config push          apply the Sandbox section, then the Production section when the config has one; --dry-run changes nothing
 oe config pull          write the Relay policy of each active environment into open-e2ee.config.ts

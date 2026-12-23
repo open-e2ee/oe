@@ -83,7 +83,7 @@
       },
       {
         "name": "project",
-        "summary": "Show the linked OpenE2EE Signal Protocol Relay project, list the projects of the organization of the session, show usage and Sandbox account capacity, print a Relay connection URL, buy a paid plan, or reset Sandbox. upgrade --dry-run quotes the plan and buys nothing. A person buys after one prompt, or with --confirm-charge set to the quote total in major units. Under an agent or with OPEN_E2EE_ACCESS_TOKEN, upgrade never buys: it names the Console page where a person buys, and --wait waits for the plan change. reset-sandbox permanently deletes Sandbox accounts, devices, and queued messages, rotates the Sandbox connection URL, and clears Sandbox history so you can configure a new identity source without affecting Production.",
+        "summary": "Show the linked OpenE2EE Signal Protocol Relay project, list the projects of the organization of the session, show usage and Sandbox account capacity, print a Relay connection URL, buy a paid plan, or reset Sandbox. upgrade --dry-run quotes the plan and buys nothing. A person buys after one prompt, or with --confirm-charge set to the quote total in major units. Under an agent or with OPEN_E2EE_ACCESS_TOKEN, upgrade never buys: it names the Console page where a person buys, and --wait waits for the plan change. reset-sandbox permanently deletes Sandbox accounts, devices, and queued messages, rotates the Sandbox connection URL, and clears Sandbox history so you can configure a new identity source without affecting Production. It resets only the Sandbox that the config of this directory names, and --yes confirms no other target. --retry-target repeats a reset whose answer was lost: use the command that the reset printed.",
         "usage": [
           "oe project list",
           "oe project show [PROJECT] [--env sandbox|production]",
@@ -91,7 +91,7 @@
           "oe project capacity [PROJECT] [--env sandbox]",
           "oe project connection [PROJECT] [--env sandbox|production]",
           "oe project upgrade [PROJECT] --plan PLAN [--dry-run] [--quote TOKEN] [--yes] [--confirm-charge AMOUNT] [--wait] [--timeout DURATION]",
-          "oe project reset-sandbox [PROJECT] [--yes] [--dry-run]"
+          "oe project reset-sandbox [PROJECT] [--yes] [--dry-run] [--retry-target TARGET]"
         ]
       },
       {

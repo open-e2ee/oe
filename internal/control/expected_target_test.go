@@ -86,10 +86,20 @@ func TestAnIncompleteExpectedTargetSendsNothing(t *testing.T) {
 		"malformed version":  expecting("7"),
 		"wrong handle kind":  {EnvironmentVersion: new(binding.EnvironmentVersion(testVersion)), ProjectHandle: binding.ProjectHandle(testVersion)},
 	} {
+		_, resetErr := client.ResetSandbox(t.Context(), CredentialRequest{}, "chat", SandboxResetRequest{Confirmed: true, OperationID: "op_reset", ExpectedTarget: expected})
 		_, planErr := client.Plan(t.Context(), CredentialRequest{}, PlanRequest{Environment: "sandbox", ProjectSlug: "chat", ExpectedTarget: expected})
 		_, deployErr := client.Deploy(t.Context(), CredentialRequest{}, DeployRequest{Environment: "sandbox", ProjectSlug: "chat", ExpectedTarget: expected})
-		if planErr == nil || deployErr == nil || sent != 0 {
-			t.Errorf("%s: plan=%v deploy=%v after %d request(s)", name, planErr, deployErr, sent)
+		if planErr == nil || deployErr == nil || resetErr == nil || sent != 0 {
+			t.Errorf("%s: plan=%v deploy=%v reset=%v after %d request(s)", name, planErr, deployErr, resetErr, sent)
+		}
+	}
+	// A plan can omit the target, but a reset is destructive and cannot.
+	for name, request := range map[string]SandboxResetRequest{
+		"no target":       {Confirmed: true, OperationID: "op_reset"},
+		"no operation ID": {Confirmed: true, ExpectedTarget: expecting(testVersion)},
+	} {
+		if _, err := client.ResetSandbox(t.Context(), CredentialRequest{}, "chat", request); err == nil || sent != 0 {
+			t.Errorf("a reset with %s: err=%v requests=%d", name, err, sent)
 		}
 	}
 	for _, env := range []string{"", "prod"} {

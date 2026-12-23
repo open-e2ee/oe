@@ -114,6 +114,22 @@ devDependency to `package.json`, as `oe new` does. Run the command in
 Commit the public config so CI uses the same target. After a reset or
 first Production activation, review the new environment before linking again.
 
+## Reset a Sandbox
+
+Reset a Sandbox only when the person asks for it. A reset permanently deletes
+the Sandbox accounts, devices and queued messages.
+
+1. In the linked directory, run `oe project reset-sandbox --dry-run`. Show the
+   organization, project and Sandbox version to the person.
+2. After the person approves that Sandbox, run
+   `oe project reset-sandbox --yes`. `--yes` cannot confirm another target.
+3. Follow `next` to review and link the new Sandbox.
+
+If the command fails and gives `data.retry`, keep that exact command. When
+`next` is the same command, run it to get the first result. Do not start a new
+reset, and do not change the operation ID or the target. For `PLAN_STALE` or
+`CONTROL_CONFLICT`, run `next` and show the current target to the person.
+
 ## Check the setup
 
 Start `oe doctor --wait` in the background. It checks the config, the
