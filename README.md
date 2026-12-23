@@ -418,6 +418,13 @@ command again, because it can be in another organization. `SESSION_BUSY`, exit
 see `SESSION_LOCK_FAILED`, exit 1, check that your user configuration
 directory is writable. Neither lock failure changes the stored session.
 
+If the service replaced the refresh token and `oe` could not save the new
+session, run `oe auth login` again. A private file in your user configuration
+directory holds a fingerprint of the token during a refresh. After an
+interruption it prevents the next command from reusing that token. Commands
+on the same machine share this protection when they use the same configuration
+directory.
+
 The organization accepts the terms once. When `data.terms` is `required`, show
 the person the URL of each document in `data.documents`, and run
 `oe auth login --accept-terms` only after the person agrees. With a stored

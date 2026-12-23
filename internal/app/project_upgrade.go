@@ -32,6 +32,8 @@ var purchaseIDPattern = regexp.MustCompile(`^purchase_[A-Za-z0-9_-]{43}$`)
 
 // upgradeOptions are the parsed arguments of oe project upgrade.
 type upgradeOptions struct {
+	// Keep the control profile and agent restrictions on every next command.
+	global  []string
 	project string
 	plan    string
 	dryRun  bool
@@ -52,7 +54,12 @@ type upgradeOptions struct {
 // command writes the command line of these options without the quote token,
 // so a next can name it. extra flags follow the plan.
 func (o upgradeOptions) command(extra ...string) string {
-	args := []string{"project", "upgrade", o.project, "--plan", o.plan}
+	args := append([]string{}, o.global...)
+	args = append(args, "project", "upgrade")
+	if o.project != "" {
+		args = append(args, o.project)
+	}
+	args = append(args, "--plan", o.plan)
 	return commandLine(append(args, extra...))
 }
 
@@ -135,12 +142,21 @@ func (r *runner) parseUpgrade(args []string) (upgradeOptions, error) {
 		// charge, nor how many decimal places the currency has.
 		return upgradeOptions{}, usageError("project", "--quote needs --confirm-charge with the currency of the quote, such as --confirm-charge 49.00usd")
 	}
+	if r.controlURL != defaultControlURL {
+		options.global = append(options.global, "--control-url", r.controlURL)
+	}
+	if r.agentExplicit {
+		options.global = append(options.global, "--agent=yes")
+	}
 	if len(positional) == 1 {
 		options.project = positional[0]
 	} else {
 		_, value, err := r.loadConfig()
 		if err != nil {
-			return upgradeOptions{}, err
+			if r.mode == output.JSON {
+				options.global = append(options.global, "--json")
+			}
+			return upgradeOptions{}, classify(err, options.retryCommand(), r.environment)
 		}
 		options.project = value.Project
 	}

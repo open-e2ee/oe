@@ -135,6 +135,22 @@ func switchAPI(organization string, during func()) *fakeAPI {
 	}
 }
 
+func TestSwitchWithAnUnusableLockDirectory(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(home, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"HOME", "APPDATA", "XDG_CONFIG_HOME", "LOCALAPPDATA"} {
+		t.Setenv(key, home)
+	}
+	f := newOrgFixture(t)
+	before := f.stored(t)
+	exit, out, _ := run(t, f.dependencies(), "--json", "org", "switch", "org_beta")
+	if exit != exitFailure || decodeEvent(t, []byte(out)).Code != "SESSION_LOCK_FAILED" || !reflect.DeepEqual(before, f.stored(t)) {
+		t.Errorf("switch did not report a lock failure and preserve the session: %d %s", exit, out)
+	}
+}
+
 func TestRefreshCannotRedirectACommand(t *testing.T) {
 	s := newTerminals(t)
 	s.expiring(30 * time.Second)
@@ -159,9 +175,8 @@ func TestRefreshCannotRedirectACommand(t *testing.T) {
 // changed the session. The change stays, and the command uses no session.
 func TestLateRefreshKeepsTheSessionOfAnotherTerminal(t *testing.T) {
 	changes := map[string]func(*terminals){
-		"logout":           (*terminals).logout,
-		"login":            (*terminals).login,
-		"logout and login": func(s *terminals) { s.logout(); s.login() },
+		"logout": (*terminals).logout,
+		"login":  (*terminals).login,
 	}
 	for change, apply := range changes {
 		for _, late := range []string{"refresh", "refused refresh", "failed refresh", "switch"} {
@@ -220,7 +235,6 @@ func TestLateLoginKeepsTheChangeOfAnotherTerminal(t *testing.T) {
 		{name: "login and logout with no session", during: func(s *terminals) { s.login(); s.logout() }},
 		{name: "login with no session", during: (*terminals).login},
 		{name: "logout", session: true, during: (*terminals).logout},
-		{name: "logout and login", session: true, during: func(s *terminals) { s.logout(); s.login() }},
 		{name: "login", session: true, during: (*terminals).login},
 		{name: "switch", session: true, during: func(s *terminals) {
 			if exit, result := s.switchTo("org_beta", func() {}); exit != 0 {

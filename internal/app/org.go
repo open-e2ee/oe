@@ -179,7 +179,7 @@ func (r *runner) switchOrganization(ctx context.Context, profile string, value c
 			message: "another oe command removed the stored session; run " + login,
 		}
 	}
-	if errors.Is(err, credential.ErrSessionChanged) || errors.Is(err, credential.ErrSessionBusy) {
+	if errors.Is(err, credential.ErrSessionChanged) || errors.Is(err, credential.ErrSessionBusy) || errors.Is(err, credential.ErrSessionLock) {
 		return credential.Credential{}, control.Session{}, sessionFailure(err)
 	}
 	if signIn, ok := errors.AsType[*control.SignInRequiredError](err); ok {
@@ -190,7 +190,7 @@ func (r *runner) switchOrganization(ctx context.Context, profile string, value c
 				target.Name, signIn.Reason, login),
 		}
 	}
-	if errors.Is(err, control.ErrSessionExpired) {
+	if errors.Is(err, control.ErrSessionExpired) || errors.Is(err, credential.ErrSessionEnded) {
 		return credential.Credential{}, control.Session{}, &problem{
 			code: "SESSION_EXPIRED", exit: exitAuthentication, next: login, cause: err,
 			message: "the WorkOS session expired; run " + login,

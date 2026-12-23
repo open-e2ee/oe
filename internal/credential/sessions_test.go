@@ -118,6 +118,30 @@ func (s *brokenStore) Get(profile string) (Credential, error) {
 	return s.Memory.Get(profile)
 }
 
+func TestSpentRefreshCannotRunAgainAfterAStoreFailure(t *testing.T) {
+	store := &brokenStore{Memory: NewMemory()}
+	session, _ := isolatedSessions(t, store)
+	old := Credential{AccessToken: "old", RefreshToken: "once"}
+	if err := store.Set(lockedProfile, old); err != nil {
+		t.Fatal(err)
+	}
+	_, err := session.Rotate(t.Context(), lockedProfile, old, func(Credential) (Credential, error) {
+		store.broken = true
+		return Credential{AccessToken: "new", RefreshToken: "rotated"}, nil
+	})
+	if err == nil {
+		t.Fatal("reported success without saving a rotated token")
+	}
+	store.broken = false
+	_, err = NewSessions(store).Rotate(t.Context(), lockedProfile, old, func(Credential) (Credential, error) {
+		t.Error("the next command presented a spent refresh token")
+		return old, nil
+	})
+	if !errors.Is(err, ErrSessionEnded) {
+		t.Fatalf("expected a new sign-in, got %v", err)
+	}
+}
+
 func TestLoginPreservesAnUnreadableSession(t *testing.T) {
 	for _, atStart := range []bool{true, false} {
 		store := &brokenStore{Memory: NewMemory(), broken: atStart}

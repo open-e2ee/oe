@@ -78,7 +78,8 @@ type runner struct {
 	mode                output.Mode
 	// underAgent is true when a coding agent runs the CLI. Then the CLI never
 	// prompts and never opens a browser.
-	underAgent bool
+	underAgent    bool
+	agentExplicit bool
 	// harness is the agent that the environment names. It is zero when no
 	// variable names one, or when --agent no overrides the detection.
 	harness agent.Harness
@@ -206,8 +207,10 @@ func Run(ctx context.Context, args []string, dependencies Dependencies) int {
 		controlURL: global.controlURL, environment: global.environment,
 		environmentSelected: global.environmentSelected, mode: global.mode,
 		environmentExplicit: environmentExplicit,
-		underAgent:          underAgent, harness: harness,
-		protectionBypass: protectionBypass, protectionBypassSource: protectionBypassSource,
+		underAgent:          underAgent,
+		agentExplicit:       global.agent == agent.Yes,
+		harness:             harness,
+		protectionBypass:    protectionBypass, protectionBypassSource: protectionBypassSource,
 	}
 	if err := r.execute(ctx, command, commandArgs); err != nil {
 		if r.credentialSource == "environment" {

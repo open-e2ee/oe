@@ -188,16 +188,11 @@ const replaceAccessToken = "set OPEN_E2EE_ACCESS_TOKEN to a new token, or unset 
 // each argument that holds a character outside a safe set.
 func commandLine(args []string) string {
 	words := []string{"oe"}
-	for i := 0; i < len(args); i++ {
-		argument := args[i]
-		// A config failure can need a retry before project upgrade has
-		// parsed the project. Never copy a private quote into that retry.
-		name, _, inline := strings.Cut(argument, "=")
-		if name == "--quote" || name == "-quote" {
-			if !inline {
-				i++
-			}
-			continue
+	for _, argument := range args {
+		// Only the upgrade parser knows which words belong to a quote.
+		// The generic error path must never echo that command line.
+		if name, _, _ := strings.Cut(argument, "="); name == "--quote" || name == "-quote" {
+			return ""
 		}
 		if argument != "" && strings.Trim(argument, shellSafe) == "" {
 			words = append(words, argument)

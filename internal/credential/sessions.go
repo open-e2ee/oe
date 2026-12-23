@@ -1,6 +1,7 @@
 package credential
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -46,8 +47,9 @@ const (
 // them. A caller that needs both takes the refresh lock first. A read of a
 // session takes no lock and uses no file.
 //
-// The lock files and the logout mark hold no credential. Their names are a
-// hash of the profile.
+// The lock files and logout mark hold no credentials. A pending refresh
+// stores only a fingerprint until the command saves the replacement. The
+// names of these files are a hash of the profile.
 type Sessions struct {
 	store Store
 	wait  time.Duration
@@ -68,6 +70,28 @@ func SameSession(a, b Credential) bool {
 
 func sameTokens(a, b Credential) bool {
 	return SameSession(a, b) && a.AccessToken == b.AccessToken && a.RefreshToken == b.RefreshToken
+}
+
+// markRefresh records only a fingerprint under the refresh lock. If the
+// issuer rotates the token but the process cannot save its replacement, the
+// next process must sign in again. A new login has a different token.
+func markRefresh(profile, token string) (func(), error) {
+	path, err := sessionFile(profile, "refreshing")
+	if err != nil {
+		return nil, err
+	}
+	previous, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %w", ErrSessionLock, err)
+	}
+	fingerprint := sha256.Sum256([]byte(token))
+	if bytes.Equal(previous, fingerprint[:]) {
+		return nil, ErrSessionEnded
+	}
+	if err := os.WriteFile(path, fingerprint[:], 0o600); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSessionLock, err)
+	}
+	return func() { _ = os.Remove(path) }, nil
 }
 
 // Rotate runs exchange with the stored session while no other command can use
@@ -96,9 +120,17 @@ func (s *Sessions) Rotate(ctx context.Context, profile string, held Credential, 
 	if !SameSession(held, current) {
 		return Credential{}, ErrSessionChanged
 	}
+	clear, err := markRefresh(profile, current.RefreshToken)
+	if err != nil {
+		return Credential{}, err
+	}
 	next, exchangeErr := exchange(current)
 	if exchangeErr == nil && sameTokens(next, current) {
+		clear()
 		return current, nil
+	}
+	if exchangeErr != nil && !errors.Is(exchangeErr, ErrSessionEnded) {
+		clear()
 	}
 	// The service may have accepted the refresh token, so a cancelled command
 	// still stores the reply. The wait for the lock stays bounded.
@@ -110,13 +142,21 @@ func (s *Sessions) Rotate(ctx context.Context, profile string, held Credential, 
 	defer unlock()
 	stored, err := s.store.Get(profile)
 	if errors.Is(err, ErrNotFound) || err == nil && !sameTokens(stored, current) {
+		clear()
 		return Credential{}, ErrSessionChanged
 	}
 	if err != nil {
 		return Credential{}, errors.Join(exchangeErr, err)
 	}
+	discard := func(reason error) error {
+		if err := DeleteSession(s.store, profile); err != nil {
+			return errors.Join(reason, err)
+		}
+		clear()
+		return reason
+	}
 	if errors.Is(exchangeErr, ErrSessionEnded) {
-		return Credential{}, errors.Join(exchangeErr, DeleteSession(s.store, profile))
+		return Credential{}, discard(exchangeErr)
 	}
 	if exchangeErr != nil {
 		return stored, exchangeErr
@@ -128,7 +168,7 @@ func (s *Sessions) Rotate(ctx context.Context, profile string, held Credential, 
 		// pair if the issuer changed a known identity during an ordinary refresh.
 		before, after := ClaimsOf(stored.AccessToken), ClaimsOf(next.AccessToken)
 		if before.User != "" && before.User != after.User || before.Organization != "" && before.Organization != after.Organization {
-			return Credential{}, errors.Join(ErrSessionChanged, DeleteSession(s.store, profile))
+			return Credential{}, discard(ErrSessionChanged)
 		}
 		next.Generation = stored.Generation
 	}
@@ -136,6 +176,7 @@ func (s *Sessions) Rotate(ctx context.Context, profile string, held Credential, 
 	if err := s.store.Set(profile, next); err != nil {
 		return Credential{}, err
 	}
+	clear()
 	return next, nil
 }
 

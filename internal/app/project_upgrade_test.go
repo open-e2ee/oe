@@ -210,12 +210,26 @@ func TestProjectUpgradeRetryKeepsTheQuotePrivate(t *testing.T) {
 	if exit != exitTemporary || !strings.Contains(result.Next, "--confirm-charge 53.90usd") || strings.Contains(result.Next, "--quote") {
 		t.Errorf("invalid retry: exit=%d next=%q", exit, result.Next)
 	}
+	const host = "https://other.example.test"
+	profile, err := credential.Profile(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.Set(profile, s.stored()); err != nil {
+		t.Fatal(err)
+	}
+	exit, stdout, stderr = run(t, Dependencies{API: api, Store: s.store, Getenv: environment(nil)}, "--control-url", host, "--agent=yes", "project", "upgrade", upgradeSlug, "--plan", upgradeTarget, "--quote", upgradeQuoteToken, "--confirm-charge", "53.90usd")
+	noTokenIn(t, stdout, stderr)
+	retry := decodeEvent(t, []byte(stdout))
+	if exit != exitTemporary || !strings.Contains(retry.Next, host) || !strings.Contains(retry.Next, "--agent=yes") || !strings.Contains(retry.Next, "--confirm-charge 53.90usd") {
+		t.Errorf("retry lost its profile or caller: exit=%d next=%q", exit, retry.Next)
+	}
 }
 
 func TestProjectUpgradeConfigRetryKeepsTheQuotePrivate(t *testing.T) {
 	deps := Dependencies{WorkingDir: initializedProject(t, upgradeSlug), Store: credential.NewMemory(), Getenv: environment(nil)}
 	t.Setenv("PATH", t.TempDir()) // Fail before the command has resolved the project.
-	for _, quote := range [][]string{{"--quote", upgradeQuoteToken}, {"-quote=" + upgradeQuoteToken}} {
+	for _, quote := range [][]string{{"--quote", upgradeQuoteToken}, {"-quote=" + upgradeQuoteToken}, {"--quote", "--json", upgradeQuoteToken}} {
 		args := append([]string{"--json", "project", "upgrade", "--plan", upgradeTarget}, quote...)
 		exit, stdout, stderr := run(t, deps, append(args, "--confirm-charge", "53.90usd")...)
 		noTokenIn(t, stdout, stderr)
