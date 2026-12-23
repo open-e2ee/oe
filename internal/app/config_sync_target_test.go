@@ -259,6 +259,24 @@ func TestBoundFirstActivationSendsNullAndLeavesTheTargetToLink(t *testing.T) {
 	}
 }
 
+func TestBoundActivationKeepsItsReceiptWhenTheConnectionCannotBeWritten(t *testing.T) {
+	console, deps := targetPush(t)
+	bindTo(t, deps.WorkingDir, console.project)
+	console.blockProduction("")
+	console.onRead = func() {
+		if err := os.Mkdir(filepath.Join(deps.WorkingDir, environmentFiles["production"]), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exit, stdout, _ := run(t, deps, "--json", "--env", "production", "config", "push", "--yes")
+	result := decodeEvent(t, []byte(stdout))
+	receipt := environmentResult(t, result, "production")
+	if exit != exitFailure || result.Code != "SIGNAL_RELAY_CONNECTION_WRITE_FAILED" || receipt["status"] != "applied" || receipt["activated"] != true ||
+		receipt["revision"] != console.project.Production.Revision || result.Next != linkChat {
+		t.Fatalf("activation with no writable connection: exit=%d %s", exit, stdout)
+	}
+}
+
 func TestBoundPullWritesThePolicyOfItsTarget(t *testing.T) {
 	console, dependencies := targetPush(t)
 	console.liveProduction()

@@ -189,7 +189,8 @@ func (r *runner) identityOperationCommand(ctx context.Context, args []string) er
 	input := identityExecutionInput{Config: configuration, Action: action, OperationID: id, Consent: verb != "status"}
 	if targetStdin {
 		// Authority precedes private stdin. The input remains transient.
-		if _, err := r.identityContext(ctx, configuration, false); err != nil {
+		address, err := r.identityContext(ctx, configuration, false)
+		if err != nil {
 			return err
 		}
 		target, err := readIdentityTarget(r.in)
@@ -197,6 +198,7 @@ func (r *runner) identityOperationCommand(ctx context.Context, args []string) er
 			return err
 		}
 		input.LifecycleTarget = &target
+		input.statusAddress = &address
 	}
 	if verb != "status" {
 		if _, err := r.identityContext(ctx, configuration, options.dryRun); err != nil {

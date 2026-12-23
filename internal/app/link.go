@@ -101,13 +101,8 @@ func (r *runner) link(ctx context.Context, args []string) error {
 	if requested != nil {
 		request.token = requested.Confirmation(source, connection.Variable)
 		if !found {
-			for _, file := range environmentFiles {
-				if _, err := os.Lstat(filepath.Join(directory, file)); err == nil {
-					request.existingEnv = true
-					break
-				} else if !errors.Is(err, os.ErrNotExist) {
-					return err
-				}
+			if request.existingEnv, err = hasEnvironmentFile(directory); err != nil {
+				return err
 			}
 		}
 	}
@@ -188,6 +183,14 @@ func (r *runner) link(ctx context.Context, args []string) error {
 			return &problem{
 				code: "CONFIG_CHANGED", exit: exitFailure, next: request.preview,
 				message: config.Filename + " changed while oe link ran; nothing was changed",
+			}
+		}
+		// An interrupted oe new can leave only the connection behind.
+		if !found && bind && *confirmation == "" {
+			if exists, err := hasEnvironmentFile(directory); err != nil {
+				return err
+			} else if exists {
+				return request.targetMismatch()
 			}
 		}
 	}
@@ -347,6 +350,15 @@ func linkEnvironments(project control.Project) map[string]any {
 		"sandbox":    map[string]any{"state": state(project.Sandbox)},
 		"production": map[string]any{"state": state(project.Production), "blockedBy": blockedBy},
 	}
+}
+
+func hasEnvironmentFile(directory string) (bool, error) {
+	for _, file := range environmentFiles {
+		if _, err := os.Lstat(filepath.Join(directory, file)); !errors.Is(err, os.ErrNotExist) {
+			return err == nil, err
+		}
+	}
+	return false, nil
 }
 
 // fileChange runs write on path and reports the change: "created",

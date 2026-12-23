@@ -665,13 +665,7 @@ func (p *pusher) environment(ctx context.Context, environment string) *pushEntry
 			return entry.stop("blocked", blocked)
 		}
 	}
-	deployment, err := p.apply(ctx, plan, environment)
-	if err != nil {
-		return entry.stop("failed", p.applyFailure(ctx, err, environment))
-	}
-	entry.Status, entry.Revision, entry.Activated = "applied", deployment.Revision, activation
-	p.activated = activation && p.scope.requested != nil
-	return entry
+	return p.apply(ctx, plan, environment, entry)
 }
 
 func (p *pusher) plan(ctx context.Context, environment string) (control.Plan, error) {
@@ -862,9 +856,7 @@ func (p *pusher) cardRequired(setupURL, reason string) *problem {
 	}
 }
 
-// apply deploys a plan. A Production deploy writes the Production
-// connection file.
-func (p *pusher) apply(ctx context.Context, plan control.Plan, environment string) (control.Deployment, error) {
+func (p *pusher) deploy(ctx context.Context, plan control.Plan, environment string) (control.Deployment, error) {
 	operation, err := operationID(p.r.getenv)
 	if err != nil {
 		return control.Deployment{}, err
@@ -890,17 +882,28 @@ func (p *pusher) apply(ctx context.Context, plan control.Plan, environment strin
 		}
 		return control.Deployment{}, err
 	}
-	if environment != "production" {
-		return deployment, nil
-	}
-	if deployment.SignalProtocolRelayURL == "" {
-		return control.Deployment{}, errors.New("control API returned an incomplete production OpenE2EE Signal Protocol Relay connection")
-	}
-	if err := writeSignalProtocolRelayEnvironment(p.directory, environmentFiles["production"], p.connection, deployment.SignalProtocolRelayURL, p.r.warn); err != nil {
-		return control.Deployment{}, err
-	}
-	p.wrote = true
 	return deployment, nil
+}
+
+// Keep the server receipt even if the local connection cannot be refreshed.
+func (p *pusher) apply(ctx context.Context, plan control.Plan, environment string, entry *pushEntry) *pushEntry {
+	deployment, err := p.deploy(ctx, plan, environment)
+	if err != nil {
+		return entry.stop("failed", p.applyFailure(ctx, err, environment))
+	}
+	entry.Status, entry.Revision = "applied", deployment.Revision
+	if environment == "production" {
+		entry.Activated = activates(plan)
+		p.activated = entry.Activated && p.scope.requested != nil
+		if deployment.SignalProtocolRelayURL == "" || writeSignalProtocolRelayEnvironment(p.directory, environmentFiles[environment], p.connection, deployment.SignalProtocolRelayURL, p.r.warn) != nil {
+			return entry.stop("applied", &problem{
+				code: "SIGNAL_RELAY_CONNECTION_WRITE_FAILED", exit: exitFailure, next: p.scope.preview,
+				message: "The deployment applied, but oe could not refresh .env.production.local. Check the file and preview the link",
+			})
+		}
+		p.wrote = true
+	}
+	return entry
 }
 
 // report writes the result of every environment in data.environments. A run

@@ -183,6 +183,9 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 		retention := p.environment(ctx, environment)
 		entry := identityEntry(retention, "blocked", nil)
 		if retention.failure != nil {
+			if retention.Status == "applied" {
+				return entry.stop("blocked", retention.failure)
+			}
 			return entry.stop(retention.Status, retention.failure)
 		}
 		return entry.stop("blocked", identityCommandProblem("IDENTITY_ACTIVATION_REQUIRED", "Identity needs a fresh preview after the existing Production activation phase.",
@@ -261,11 +264,10 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 		}
 	}
 	if len(plan.Changes) > 0 {
-		deployed, err := p.apply(ctx, plan, environment)
-		if err != nil {
-			return failed(identityEntry(retention, "blocked", nil), "failed", err)
+		p.apply(ctx, plan, environment, retention)
+		if retention.failure != nil {
+			return identityEntry(retention, "blocked", nil).stop("failed", retention.failure)
 		}
-		retention.Status, retention.Revision = "applied", deployed.Revision
 	}
 	if change.unchanged {
 		entry := identityEntry(retention, "unchanged", nil)

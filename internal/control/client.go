@@ -421,6 +421,9 @@ func (c *Client) Deploy(ctx context.Context, credential CredentialRequest, reque
 	if expected != nil && (response.EnvironmentVersion == "" || expected.EnvironmentVersion != nil && response.EnvironmentVersion != *expected.EnvironmentVersion) {
 		return Deployment{}, errors.New("the control API answered the deploy without the expected environment version, so oe cannot verify the target; the deploy may have applied")
 	}
+	if expected != nil && (response.ID == "" || response.Revision == "" || response.Status != "complete") {
+		return Deployment{}, errors.New("the control API returned an incomplete receipt; the deploy may have applied")
+	}
 	return response, nil
 }
 

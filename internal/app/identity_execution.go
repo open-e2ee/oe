@@ -28,6 +28,8 @@ type identityExecutionInput struct {
 	Consent         bool
 	Approved        *identity.CurrentContext
 	ApprovedTarget  *identity.TargetObservation
+	// Only a lifecycle status read may reuse its check from before stdin.
+	statusAddress *identityExecutionContext
 }
 
 type identityExecutionResult struct {
@@ -202,9 +204,15 @@ func (r *runner) executeIdentity(ctx context.Context, input identityExecutionInp
 	if !input.Action.Status() && !input.Consent {
 		return result, errIdentityConsent
 	}
-	address, err := r.identityContext(ctx, input.Config, input.Action.Status() && input.LifecycleTarget == nil)
-	if err != nil {
-		return result, err
+	var address identityExecutionContext
+	if input.Action == identity.LifecycleStatusAction && input.LifecycleTarget != nil && input.statusAddress != nil {
+		address = *input.statusAddress
+	} else {
+		var err error
+		address, err = r.identityContext(ctx, input.Config, input.Action.Status() && input.LifecycleTarget == nil)
+		if err != nil {
+			return result, err
+		}
 	}
 	// Without an ID, keys-only status reads the keys-only current operation.
 	read := address.transport.Current

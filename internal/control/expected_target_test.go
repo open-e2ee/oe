@@ -42,7 +42,7 @@ func TestPlanAndDeploySendTheExpectedTarget(t *testing.T) {
 					response.WriteHeader(http.StatusServiceUnavailable)
 					return
 				}
-				io.WriteString(response, `{"environmentVersion":"`+testVersion+`"}`)
+				io.WriteString(response, `{"id":"deployment_test","revision":"1","status":"complete","environmentVersion":"`+testVersion+`"}`)
 			}))
 			defer server.Close()
 			client, err := New(server.URL, server.Client())
@@ -102,18 +102,20 @@ func TestAnIncompleteExpectedTargetSendsNothing(t *testing.T) {
 
 func TestABoundDeployAnswerNamesTheExpectedVersion(t *testing.T) {
 	const other = "envver_PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP0"
+	const receipt = `{"id":"deployment_test","revision":"2","status":"complete",`
 	for _, test := range []struct {
 		name, body string
 		expected   *ExpectedTarget
 		refused    bool
 	}{
-		{"old URL name", `{"relayUrl":"https://relay.example/s","environmentVersion":"VERSION"}`, expecting(testVersion), false},
-		{"new URL name", `{"signalRelayUrl":"https://relay.example/s","environmentVersion":"VERSION"}`, expecting(testVersion), false},
-		{"first Production", `{"relayUrl":"https://relay.example/s","environmentVersion":"` + other + `"}`, expecting(""), false},
+		{"old URL name", receipt + `"relayUrl":"https://relay.example/s","environmentVersion":"VERSION"}`, expecting(testVersion), false},
+		{"new URL name", receipt + `"signalRelayUrl":"https://relay.example/s","environmentVersion":"VERSION"}`, expecting(testVersion), false},
+		{"first Production", receipt + `"relayUrl":"https://relay.example/s","environmentVersion":"` + other + `"}`, expecting(""), false},
+		{"no receipt", `{"relayUrl":"https://relay.example/s","environmentVersion":"VERSION"}`, expecting(testVersion), true},
 		{"unbound", `{"relayUrl":"https://relay.example/s"}`, nil, false},
-		{"no version", `{"relayUrl":"https://relay.example/s"}`, expecting(testVersion), true},
-		{"another version", `{"relayUrl":"https://relay.example/s","environmentVersion":"` + other + `"}`, expecting(testVersion), true},
-		{"first Production without a version", `{"relayUrl":"https://relay.example/s"}`, expecting(""), true},
+		{"no version", receipt + `"relayUrl":"https://relay.example/s"}`, expecting(testVersion), true},
+		{"another version", receipt + `"relayUrl":"https://relay.example/s","environmentVersion":"` + other + `"}`, expecting(testVersion), true},
+		{"first Production without a version", receipt + `"relayUrl":"https://relay.example/s"}`, expecting(""), true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			deployment, err := answering(t, test.body).Deploy(t.Context(), CredentialRequest{}, DeployRequest{Environment: "production", ExpectedTarget: test.expected})

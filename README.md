@@ -656,6 +656,10 @@ Identity commands that take a private assertion or lifecycle target on
 stdin check the binding before reading it, even for a preview or status read.
 First Production activation writes its connection file and returns the link
 preview in `next`. Review the new version before committing it to the config.
+If the server confirms deployment but the CLI cannot save the connection,
+the command exits with `SIGNAL_RELAY_CONNECTION_WRITE_FAILED`. The policy
+receipt keeps its revision and `applied` status. Check the local file and
+follow the link preview in `next` to refresh the connection.
 
 A Production change never waits for an answer that no person can give. Without
 a terminal, under an agent, and in JSON and CI modes, the push stops with

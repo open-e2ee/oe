@@ -95,6 +95,14 @@ func TestIdentityCheckVerifiesTheProjectBeforeReadingAnAssertion(t *testing.T) {
 	if result := decodeEvent(t, []byte(out)); exit != exitUsage || result.Code != "TARGET_CONFIRMATION_REQUIRED" || in.reads != 0 {
 		t.Fatalf("exit=%d code=%s reads=%d", exit, result.Code, in.reads)
 	}
+	api.getProject = func(context.Context, control.CredentialRequest, string) (control.Project, error) {
+		return control.Project{}, &control.APIError{Status: 403, Code: "DEPLOYMENT_PROTECTION_REQUIRED"}
+	}
+	exit, out, _ = run(t, Dependencies{API: api, Store: store, WorkingDir: directory, In: in},
+		"--json", "identity", "check", "--profile", profile, "--assertion-stdin")
+	if result := decodeEvent(t, []byte(out)); exit != exitPersonAction || result.Code != "DEPLOYMENT_PROTECTION_REQUIRED" || in.reads != 0 {
+		t.Fatalf("exit=%d code=%s reads=%d", exit, result.Code, in.reads)
+	}
 }
 
 func TestIdentityInvalidInputDoesNotCallAPIOrReadUnrelatedStdin(t *testing.T) {
