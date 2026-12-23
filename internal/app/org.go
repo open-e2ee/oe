@@ -197,7 +197,7 @@ func (r *runner) switchOrganization(ctx context.Context, profile string, value c
 	if errors.Is(err, control.ErrSessionExpired) || errors.Is(err, credential.ErrSessionEnded) {
 		return credential.Credential{}, control.Session{}, &problem{
 			code: "SESSION_EXPIRED", exit: exitAuthentication, next: login, cause: err,
-			message: "the WorkOS session expired; run " + login,
+			message: "oe could not renew the saved WorkOS session. Run " + login,
 		}
 	}
 	if err != nil {

@@ -509,7 +509,7 @@ func (r *runner) refreshSession(ctx context.Context, profile string, value crede
 	case errors.Is(err, credential.ErrNotFound):
 		return credential.Credential{}, loginRequired("AUTHENTICATION_REQUIRED", "another oe command removed the session for "+profile+"; run oe auth login", err)
 	case errors.Is(err, credential.ErrSessionEnded):
-		return credential.Credential{}, loginRequired("SESSION_EXPIRED", "the WorkOS session expired; run oe auth login again", err)
+		return credential.Credential{}, loginRequired("SESSION_EXPIRED", "oe could not renew the saved WorkOS session. Run oe auth login again", err)
 	case errors.Is(err, credential.ErrSessionChanged):
 		return credential.Credential{}, sessionFailure(err)
 	}
