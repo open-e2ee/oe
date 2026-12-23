@@ -16,7 +16,8 @@ Console supplies a project handle. If your config still uses `relay`, first
    `open-e2ee.config.ts` and the CLI update for CI together. Keep local env
    files out of version control.
 
-Older CLIs reject the new `target` section. A new CLI can preview an unbound
+Have teammates upgrade before they pull the new config. Older CLIs reject
+the `target` section. A new CLI can preview an unbound
 config, but `--yes` cannot bind it. After a Sandbox reset, recovery or first
 Production activation, repeat the preview and commit the updated config.
 If the server cannot verify the target, wait for service recovery and leave

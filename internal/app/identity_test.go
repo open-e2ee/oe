@@ -141,6 +141,12 @@ func TestIdentityRequiresAuthorityBeforeReadingAssertion(t *testing.T) {
 	if exit != exitAuthentication || in.reads != 0 || strings.Contains(out+stderr, "CANARY") {
 		t.Fatalf("authentication did not precede stdin: exit=%d reads=%d output=%s", exit, in.reads, out)
 	}
+	store := credential.NewMemory()
+	storeCredential(t, store, "deploy:write")
+	exit, out, _ = run(t, Dependencies{API: &fakeAPI{}, Store: store, WorkingDir: directory, In: in}, "--json", "identity", "check", "--profile", profile, "--assertion-stdin")
+	if result := decodeEvent(t, []byte(out)); exit != exitAuthentication || result.Next != "oe auth login" || in.reads != 0 {
+		t.Fatalf("missing project read permission gave exit=%d next=%q reads=%d", exit, result.Next, in.reads)
+	}
 }
 
 func TestIdentityBoundsStdinAndRejectsContradictoryOrUnsafeResponses(t *testing.T) {

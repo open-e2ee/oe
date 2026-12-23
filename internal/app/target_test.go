@@ -352,6 +352,24 @@ func TestLinkStopsWhenTheConfigChangesDuringTheRun(t *testing.T) {
 	console.refuse(t, "TARGET_CONFIRMATION_STALE", "oe link chat --dry-run", confirmation)
 }
 
+func TestLinkKeepsProductionWhenActivationFinishesDuringTheRead(t *testing.T) {
+	dir := t.TempDir()
+	console := startTargetConsole(t, dir, map[string]string{"org_acme/chat": targetBody("chat", acmeHandle, firstSandbox, acmeURL)})
+	if exit, result := console.link(t, "chat"); exit != 0 {
+		t.Fatal(result)
+	}
+	console.onRead = func() {
+		if err := writeSignalProtocolRelayEnvironment(dir, environmentFiles["production"], envfile.Default, linkProductionURL, func(string) {}); err != nil {
+			t.Error(err)
+		}
+	}
+	exit, result := console.link(t, "--yes")
+	value, _, err := envfile.ReadConnection(filepath.Join(dir, environmentFiles["production"]), envfile.Default)
+	if err != nil || value != linkProductionURL || exit == 0 || result.Next != linkChat {
+		t.Fatalf("activation preserved=%t error=%v exit=%d next=%q", value == linkProductionURL, err, exit, result.Next)
+	}
+}
+
 func TestNewProtectsAnExistingConnectionWithoutAConfig(t *testing.T) {
 	server := startNewControl(t, func(int, map[string]any) (int, string) {
 		return http.StatusConflict, `{"code":"PROJECT_EXISTS"}`

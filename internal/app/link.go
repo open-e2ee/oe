@@ -90,6 +90,16 @@ func (r *runner) link(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	// A concurrent first activation writes the connection but leaves the
+	// target unchanged. Never erase its result using an older project read.
+	watchProduction := !*dryRun && value.Target != nil && value.Target.ProductionVersion == nil
+	productionPath := filepath.Join(directory, environmentFiles["production"])
+	var before string
+	if watchProduction {
+		if before, _, err = envfile.ReadConnection(productionPath, connection); err != nil {
+			return err
+		}
+	}
 	project, requested, err := r.readTarget(ctx, access, slug)
 	if err != nil {
 		return err
@@ -191,6 +201,16 @@ func (r *runner) link(ctx context.Context, args []string) error {
 				return err
 			} else if exists {
 				return request.targetMismatch()
+			}
+		}
+		if watchProduction {
+			now, _, err := envfile.ReadConnection(productionPath, connection)
+			if err != nil {
+				return err
+			}
+			if now != before {
+				return &problem{code: "CONFIG_CHANGED", exit: exitFailure, next: request.preview,
+					message: "The Production connection changed while oe link ran. Review the project again."}
 			}
 		}
 	}

@@ -895,9 +895,14 @@ func (p *pusher) apply(ctx context.Context, plan control.Plan, environment strin
 	if environment == "production" {
 		entry.Activated = activates(plan)
 		p.activated = entry.Activated && p.scope.requested != nil
-		if deployment.SignalProtocolRelayURL == "" || writeSignalProtocolRelayEnvironment(p.directory, environmentFiles[environment], p.connection, deployment.SignalProtocolRelayURL, p.r.warn) != nil {
+		if deployment.SignalProtocolRelayURL == "" {
+			err = errors.New("the deployment did not include a Production connection")
+		} else {
+			err = writeSignalProtocolRelayEnvironment(p.directory, environmentFiles[environment], p.connection, deployment.SignalProtocolRelayURL, p.r.warn)
+		}
+		if err != nil {
 			return entry.stop("applied", &problem{
-				code: "SIGNAL_RELAY_CONNECTION_WRITE_FAILED", exit: exitFailure, next: p.scope.preview,
+				code: "SIGNAL_RELAY_CONNECTION_WRITE_FAILED", exit: exitFailure, next: p.scope.preview, cause: err,
 				message: "The deployment applied, but oe could not refresh .env.production.local. Check the file and preview the link",
 			})
 		}
