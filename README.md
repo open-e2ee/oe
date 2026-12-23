@@ -52,7 +52,13 @@ To build the command from source instead, run
 
 ## Start
 
-Run the commands in the application directory. The directory can be empty.
+To try encryption without an account, run the
+[local Node.js example](https://github.com/open-e2ee/signal-protocol-js/tree/353ba3c23473545d3b07fed80880c922f969572f/examples/node-signal-relay-quickstart#exchange-a-message-locally).
+After you install its dependencies, Alice and Bob can exchange messages
+offline. Run it again to continue their saved session.
+
+To use the hosted Sandbox, run these commands in your application directory.
+The directory can be empty.
 
 ```bash
 oe new --project my-chat
