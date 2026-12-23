@@ -51,6 +51,11 @@ func (r *runner) identity(ctx context.Context, args []string) error {
 	}
 	draft := identity.Draft{Target: p}
 	if *assertionStdin {
+		// A draft check sends the assertion to the addressed project even
+		// though it does not change the installed profile.
+		if _, _, err := r.syncTarget(ctx, access, configuration, []string{r.environment}, false); err != nil {
+			return identityPublicFailure(err)
+		}
 		data, err := io.ReadAll(io.LimitReader(r.in, 65_537))
 		if err != nil || len(data) > 65_536 {
 			return &problem{code: "IDENTITY_CHECK_INVALID", message: "The assertion input is invalid or exceeds 65,536 bytes.", next: "oe help identity", exit: exitUsage}

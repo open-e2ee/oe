@@ -208,6 +208,17 @@ func TestBoundPushKeepsTheOutcomeOfAStaleDeployOpen(t *testing.T) {
 	}
 }
 
+func TestFailedPushPreviewNeverSuggestsADeploy(t *testing.T) {
+	console, dependencies := targetPush(t)
+	bindTo(t, dependencies.WorkingDir, console.project)
+	console.fail["plan sandbox"] = &control.APIError{Status: http.StatusServiceUnavailable, Code: "UNAVAILABLE"}
+	exit, stdout, _ := run(t, dependencies, "--json", "config", "push", "--dry-run", "--yes", "--env", "sandbox")
+	result := decodeEvent(t, []byte(stdout))
+	if exit != exitTemporary || result.Next != "oe config push --env sandbox --dry-run" {
+		t.Fatalf("exit=%d code=%s next=%q", exit, result.Code, result.Next)
+	}
+}
+
 func TestBoundPushDoesNotRepeatConsentAfterALostResponse(t *testing.T) {
 	console, dependencies := targetPush(t)
 	console.liveProduction()
@@ -294,16 +305,24 @@ func TestBoundPushThatDeclaresIdentityAddsNoProjectRead(t *testing.T) {
 }
 
 func TestUnboundIdentityStopsBeforeConsentOrPrivateInput(t *testing.T) {
-	for _, command := range [][]string{{"identity", "select"}, {"identity", "lifecycle", "suspend", "--target-stdin"}} {
-		f := publicIdentityTestFixture(t, publicFirebaseWire)
-		f.project.ProjectHandle, f.project.Sandbox.EnvironmentVersion, f.project.Production.EnvironmentVersion = acmeHandle, firstSandbox, liveProduction
-		f.dependencies.In = unreadable{t}
-		exit, out, _ := f.run(t, command...)
-		result := decodeEvent(t, []byte(out))
-		if exit != exitUsage || result.Code != "TARGET_CONFIRMATION_REQUIRED" || result.Next != "oe link sample --dry-run" || f.count("current") != 0 {
-			t.Fatalf("%v: exit=%d code=%s next=%q", command, exit, result.Code, result.Next)
-		}
-		f.requireNoMutation(t)
+	for _, command := range [][]string{
+		{"identity", "select"},
+		{"identity", "lifecycle", "suspend", "--target-stdin"},
+		{"identity", "lifecycle", "suspend", "--target-stdin", "--dry-run"},
+		{"identity", "lifecycle", "target", "--target-stdin"},
+		{"identity", "operation", "status", "--kind", "lifecycle", "--target-stdin"},
+	} {
+		t.Run(strings.Join(command, "-"), func(t *testing.T) {
+			f := publicIdentityTestFixture(t, publicFirebaseWire)
+			f.project.ProjectHandle, f.project.Sandbox.EnvironmentVersion, f.project.Production.EnvironmentVersion = acmeHandle, firstSandbox, liveProduction
+			f.dependencies.In = unreadable{t}
+			exit, out, _ := f.run(t, command...)
+			result := decodeEvent(t, []byte(out))
+			if exit != exitUsage || result.Code != "TARGET_CONFIRMATION_REQUIRED" || result.Next != "oe link sample --dry-run" || f.count("current") != 0 {
+				t.Fatalf("%v: exit=%d code=%s next=%q", command, exit, result.Code, result.Next)
+			}
+			f.requireNoMutation(t)
+		})
 	}
 }
 

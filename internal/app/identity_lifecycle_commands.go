@@ -46,7 +46,8 @@ func (r *runner) identityLifecycleCommand(ctx context.Context, args []string) er
 	if err != nil {
 		return err
 	}
-	address, current, err := r.readIdentityCurrent(ctx, configuration, identity.Lifecycle, action == "target" || options.dryRun)
+	// Even a preview sends the private target to the selected project.
+	address, current, err := r.readIdentityCurrent(ctx, configuration, identity.Lifecycle, false)
 	if err != nil {
 		return err
 	}

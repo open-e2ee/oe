@@ -154,23 +154,23 @@ func identityEntry(retention *pushEntry, status string, operation *identityComma
 
 // section applies one environment section. When the run manages identity, a
 // section that declares identity takes the identity step.
-func (p *pusher) section(ctx context.Context, environment string, dryRun bool) *pushEntry {
+func (p *pusher) section(ctx context.Context, environment string) *pushEntry {
 	if p.identity != nil {
 		target, err := p.value.IdentityFor(environment)
 		if err != nil {
 			return (&pushEntry{Changes: []control.Change{}}).stop("failed", classify(identityInputFailure(), p.command(p.yes), environment))
 		}
 		if target != nil {
-			return p.identityEnvironment(ctx, environment, *target, dryRun)
+			return p.identityEnvironment(ctx, environment, *target)
 		}
 	}
-	return p.environment(ctx, environment, dryRun)
+	return p.environment(ctx, environment)
 }
 
 // identityEnvironment applies the retention policy and then the declared
 // identity of one environment. It writes no output; the run reports every
 // environment once.
-func (p *pusher) identityEnvironment(ctx context.Context, environment string, target identity.SelectionTarget, dryRun bool) *pushEntry {
+func (p *pusher) identityEnvironment(ctx context.Context, environment string, target identity.SelectionTarget) *pushEntry {
 	options := *p.identity
 	addressed := *p.r
 	addressed.environment = environment
@@ -180,7 +180,7 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 	}
 	inactive := environment == "production" && (p.project.Production == nil || p.project.Production.State != control.ProductionActive)
 	if inactive {
-		retention := p.environment(ctx, environment, dryRun)
+		retention := p.environment(ctx, environment)
 		entry := identityEntry(retention, "blocked", nil)
 		if retention.failure != nil {
 			return entry.stop(retention.Status, retention.failure)
@@ -190,7 +190,7 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 	}
 	identityContext, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	address, approved, err := r.readIdentityCurrent(identityContext, p.value, identity.Selection, dryRun)
+	address, approved, err := r.readIdentityCurrent(identityContext, p.value, identity.Selection, p.dryRun)
 	if err != nil {
 		return failed(identityEntry(nil, "blocked", nil), "failed", identityPublicFailure(err))
 	}
@@ -199,7 +199,7 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 		return failed(identityEntry(nil, "blocked", nil), "failed", err)
 	}
 	if change.kind == identity.KeysOnly {
-		keysAddress, keysCurrent, keysErr := r.readIdentityCurrent(identityContext, p.value, identity.KeysOnly, dryRun)
+		keysAddress, keysCurrent, keysErr := r.readIdentityCurrent(identityContext, p.value, identity.KeysOnly, p.dryRun)
 		if keysErr != nil {
 			return failed(identityEntry(nil, "blocked", nil), "failed", identityPublicFailure(keysErr))
 		}
@@ -226,7 +226,7 @@ func (p *pusher) identityEnvironment(ctx context.Context, environment string, ta
 	if !change.unchanged {
 		status = "planned"
 	}
-	if dryRun {
+	if p.dryRun {
 		if len(plan.Changes) > 0 {
 			retention.Status = "planned"
 		}

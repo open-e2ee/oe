@@ -48,9 +48,13 @@ func TestIdentityExternalCheckIsTransientHistoricalAndReadOnly(t *testing.T) {
 		t.Run(strings.Join(output, " "), func(t *testing.T) {
 			t.Setenv("OPEN_E2EE_ENV", "production")
 			directory, profile, store := identityFixture(t, identityPublicProfile)
+			console := newPushConsole(t, "identity-check")
+			console.project.ProjectHandle, console.project.Sandbox.EnvironmentVersion = acmeHandle, firstSandbox
+			console.liveProduction()
+			bindTo(t, directory, console.project)
 			before := mustRead(t, filepath.Join(directory, "open-e2ee.config.ts"))
 			calls := 0
-			api := &fakeAPI{checkIdentity: func(_ context.Context, credential control.CredentialRequest, project, environment string, draft identity.Draft) (identity.Check, error) {
+			api := &fakeAPI{getProject: console.GetProject, checkIdentity: func(_ context.Context, credential control.CredentialRequest, project, environment string, draft identity.Draft) (identity.Check, error) {
 				calls++
 				if credential.AccessToken != "test-token" || credential.OperationID != "" || project != "identity-check" || environment != "production" || draft.Assertion != "ASSERTION_CANARY" || draft.Target.Issuer != "https://ISSUER_CANARY.example" {
 					t.Error("wrong draft, scope or authority")
@@ -75,6 +79,21 @@ func TestIdentityExternalCheckIsTransientHistoricalAndReadOnly(t *testing.T) {
 				t.Fatal("check persisted additional input or state")
 			}
 		})
+	}
+}
+
+func TestIdentityCheckVerifiesTheProjectBeforeReadingAnAssertion(t *testing.T) {
+	directory, profile, store := identityFixture(t, identityPublicProfile)
+	console := newPushConsole(t, "identity-check")
+	console.project.ProjectHandle, console.project.Sandbox.EnvironmentVersion = acmeHandle, firstSandbox
+	bindTo(t, directory, console.project)
+	console.project.ProjectHandle = otherHandle
+	in := &unreadIdentityInput{}
+	api := &fakeAPI{getProject: console.GetProject}
+	exit, out, _ := run(t, Dependencies{API: api, Store: store, WorkingDir: directory, In: in},
+		"--json", "identity", "check", "--profile", profile, "--assertion-stdin")
+	if result := decodeEvent(t, []byte(out)); exit != exitUsage || result.Code != "TARGET_CONFIRMATION_REQUIRED" || in.reads != 0 {
+		t.Fatalf("exit=%d code=%s reads=%d", exit, result.Code, in.reads)
 	}
 }
 
@@ -132,7 +151,7 @@ func TestIdentityBoundsStdinAndRejectsContradictoryOrUnsafeResponses(t *testing.
 		t.Run(tc.name, func(t *testing.T) {
 			directory, profile, store := identityFixture(t, identityPublicProfile)
 			calls := 0
-			api := &fakeAPI{checkIdentity: func(context.Context, control.CredentialRequest, string, string, identity.Draft) (identity.Check, error) {
+			api := &fakeAPI{getProject: newPushConsole(t, "identity-check").GetProject, checkIdentity: func(context.Context, control.CredentialRequest, string, string, identity.Draft) (identity.Check, error) {
 				calls++
 				return tc.result, tc.err
 			}}

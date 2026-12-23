@@ -202,7 +202,7 @@ func (r *runner) executeIdentity(ctx context.Context, input identityExecutionInp
 	if !input.Action.Status() && !input.Consent {
 		return result, errIdentityConsent
 	}
-	address, err := r.identityContext(ctx, input.Config, input.Action.Status())
+	address, err := r.identityContext(ctx, input.Config, input.Action.Status() && input.LifecycleTarget == nil)
 	if err != nil {
 		return result, err
 	}

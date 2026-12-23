@@ -189,7 +189,7 @@ func (r *runner) identityOperationCommand(ctx context.Context, args []string) er
 	input := identityExecutionInput{Config: configuration, Action: action, OperationID: id, Consent: verb != "status"}
 	if targetStdin {
 		// Authority precedes private stdin. The input remains transient.
-		if _, err := r.identityContext(ctx, configuration, true); err != nil {
+		if _, err := r.identityContext(ctx, configuration, false); err != nil {
 			return err
 		}
 		target, err := readIdentityTarget(r.in)

@@ -105,13 +105,16 @@ func (r *runner) projectResetSandbox(ctx context.Context, args []string) error {
 	if err != nil {
 		return sandboxResetRetryProblem(err, slug, operationID)
 	}
-	linkCommand := "oe link " + result.ProjectSlug
+	next := linkCommand(result.ProjectSlug, "")
+	if project.ProjectHandle != "" {
+		next = linkCommand(result.ProjectSlug, "", "--dry-run")
+	}
 	text := fmt.Sprintf(
-		"Reset Sandbox for %s.\nNew Sandbox connection: %s\nNew Relay scope ID: %s\nRun `%s` to refresh your local .env.local file, then select your new Sandbox identity source.",
+		"Reset Sandbox for %s.\nNew Sandbox connection: %s\nNew Relay scope ID: %s\nRun `%s` and follow the link instructions to refresh .env.local. Then select the new Sandbox identity source.",
 		result.ProjectSlug,
 		result.ConnectionURL,
 		result.SignalProtocolRelayScopeID,
-		linkCommand,
+		next,
 	)
 	return r.out.Success("project reset-sandbox", text, map[string]any{
 		"project":                    result.ProjectSlug,
@@ -121,7 +124,7 @@ func (r *runner) projectResetSandbox(ctx context.Context, args []string) error {
 		"previousPublishableKey":     result.PreviousPublishableKey,
 		"previousSignalRelayScopeId": result.PreviousSignalRelayScopeID,
 		"connectionUrl":              result.ConnectionURL,
-		"next":                       linkCommand,
+		"next":                       next,
 	})
 }
 

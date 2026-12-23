@@ -646,6 +646,8 @@ previous section may have applied.
 
 When the Console supplies a target, an unbound config can preview a push or
 pull. [Bind the checkout](#bind-a-checkout-to-a-project) before writing.
+Identity commands that take a private assertion or lifecycle target on
+stdin check the binding before reading it, even for a preview or status read.
 First Production activation writes its connection file and returns the link
 preview in `next`. Review the new version before committing it to the config.
 

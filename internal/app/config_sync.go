@@ -436,6 +436,7 @@ func (entry *pushEntry) stop(status string, failure *problem) *pushEntry {
 type pusher struct {
 	r          *runner
 	yes        bool
+	dryRun     bool
 	value      config.Config
 	directory  string
 	connection envfile.Connection
@@ -533,10 +534,10 @@ func (r *runner) configPush(ctx context.Context, args []string) error {
 		}
 	}
 	push := &pusher{
-		r: r, yes: *yes, value: value, directory: directory, connection: connection,
+		r: r, yes: *yes, dryRun: *dryRun, value: value, directory: directory, connection: connection,
 		access: access, project: project, scope: scope, plans: map[string]control.Plan{}, policies: policies, identity: identityOptions,
 	}
-	entries, first := push.prepare(ctx, environments, *dryRun)
+	entries, first := push.prepare(ctx, environments)
 	// The lock writes files, so it comes after the last refusal of the target.
 	if first == "" && !*dryRun {
 		lock, err := lockConfig(ctx, path, source, push.command(false))
@@ -545,7 +546,7 @@ func (r *runner) configPush(ctx context.Context, args []string) error {
 		}
 		defer lock.Release()
 	}
-	return push.run(ctx, environments, entries, first, *dryRun)
+	return push.run(ctx, environments, entries, first)
 }
 
 // boundProject is what the config of a bound directory says about its project.
@@ -561,7 +562,7 @@ func boundProject(value config.Config) control.Project {
 // prepare plans each environment of a push that names a target, so that no
 // environment changes when the target of another one is refused. It returns the
 // first environment with no plan, and its entry.
-func (p *pusher) prepare(ctx context.Context, environments []string, dryRun bool) (map[string]*pushEntry, string) {
+func (p *pusher) prepare(ctx context.Context, environments []string) (map[string]*pushEntry, string) {
 	entries := map[string]*pushEntry{}
 	if p.scope.requested == nil {
 		return entries, ""
@@ -571,7 +572,7 @@ func (p *pusher) prepare(ctx context.Context, environments []string, dryRun bool
 		if refusal, ok := errors.AsType[*control.APIError](err); ok && (refusal.Code == "PLAN_STALE" || refusal.Code == "CONTROL_CONFLICT") {
 			// A server that predates the target refuses its keys with
 			// CONTROL_CONFLICT. One read names the targets of both sides.
-			_, _, found := p.r.syncTarget(ctx, p.access, p.value, environments, dryRun)
+			_, _, found := p.r.syncTarget(ctx, p.access, p.value, environments, p.dryRun)
 			if _, ok := errors.AsType[*problem](found); ok {
 				err = found
 			}
@@ -579,7 +580,7 @@ func (p *pusher) prepare(ctx context.Context, environments []string, dryRun bool
 		if err == nil && environment == "production" && activates(plan) && p.project.Production == nil {
 			// The config does not hold the gates of an activation.
 			var project control.Project
-			if project, _, err = p.r.syncTarget(ctx, p.access, p.value, environments, dryRun); err == nil {
+			if project, _, err = p.r.syncTarget(ctx, p.access, p.value, environments, p.dryRun); err == nil {
 				p.project = project
 			}
 		}
@@ -600,7 +601,7 @@ func activates(plan control.Plan) bool {
 
 // run applies each environment. prepare can give first, the environment that
 // has no plan, and then the run applies none.
-func (p *pusher) run(ctx context.Context, environments []string, entries map[string]*pushEntry, first string, dryRun bool) error {
+func (p *pusher) run(ctx context.Context, environments []string, entries map[string]*pushEntry, first string) error {
 	order := slices.Clone(environments)
 	for _, environment := range environments {
 		if entries[environment] != nil {
@@ -614,7 +615,7 @@ func (p *pusher) run(ctx context.Context, environments []string, entries map[str
 			entries[environment] = &pushEntry{Status: "skipped", Reason: reason, Changes: []control.Change{}}
 			continue
 		}
-		entries[environment] = p.section(ctx, environment, dryRun)
+		entries[environment] = p.section(ctx, environment)
 		if entries[environment].failure != nil {
 			first = environment
 		}
@@ -626,10 +627,10 @@ func (p *pusher) run(ctx context.Context, environments []string, entries map[str
 		entries["production"] = &pushEntry{Status: "skipped", Reason: "not_in_file", Changes: []control.Change{}}
 		order = append(order, "production")
 	}
-	return p.report(order, entries, first, dryRun)
+	return p.report(order, entries, first)
 }
 
-func (p *pusher) environment(ctx context.Context, environment string, dryRun bool) *pushEntry {
+func (p *pusher) environment(ctx context.Context, environment string) *pushEntry {
 	entry := &pushEntry{Changes: []control.Change{}}
 	plan, err := p.plan(ctx, environment)
 	if err != nil {
@@ -643,7 +644,7 @@ func (p *pusher) environment(ctx context.Context, environment string, dryRun boo
 	if environment == "production" && p.project.Production != nil {
 		blockedBy = p.project.Production.BlockedBy
 	}
-	if dryRun {
+	if p.dryRun {
 		entry.Status = "unchanged"
 		if len(plan.Changes) > 0 {
 			entry.Status = "planned"
@@ -905,7 +906,7 @@ func (p *pusher) apply(ctx context.Context, plan control.Plan, environment strin
 // report writes the result of every environment in data.environments. A run
 // in which an environment did not apply fails with the code, the exit, and
 // the next of the first such environment.
-func (p *pusher) report(order []string, entries map[string]*pushEntry, first string, dryRun bool) error {
+func (p *pusher) report(order []string, entries map[string]*pushEntry, first string) error {
 	summaries := make([]string, 0, len(order))
 	for _, environment := range order {
 		summaries = append(summaries, entrySummary(environment, entries[environment]))
@@ -930,7 +931,7 @@ func (p *pusher) report(order []string, entries map[string]*pushEntry, first str
 			cause: failure, actionURL: failure.actionURL, actionReason: failure.actionReason,
 		}
 	}
-	if dryRun {
+	if p.dryRun {
 		notice, next := previewNotice(p.scope)
 		return p.r.out.SuccessNext("config push", "Dry run. Nothing changed. "+summary+notice, next, data)
 	}
@@ -993,14 +994,15 @@ func freeSlotText(activation bool) string {
 	return "; the activation uses one of the two Free Production projects of the organization"
 }
 
-// command is the oe config push command line of this run, with --yes when yes
-// is true.
+// A retry of a preview must never authorize a deployment.
 func (p *pusher) command(yes bool) string {
 	line := "oe config push"
 	if p.r.environmentSelected {
 		line += " --env " + p.r.environment
 	}
-	if yes {
+	if p.dryRun {
+		line += " --dry-run"
+	} else if yes {
 		line += " --yes"
 	}
 	return line
