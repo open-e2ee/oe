@@ -60,7 +60,8 @@ oe doctor
 ```
 
 `oe doctor` checks the project, the Sandbox connection, the credentials, and
-the control plane. It does not need a message.
+the control plane. It does not need a message. It also reports whether a
+device registered and whether a first message was acknowledged.
 
 When the directory has a `package.json`, `oe new` adds the `@open-e2ee/oe`
 devDependency and prints the install command, for example `npm install`. Run
@@ -101,13 +102,33 @@ directory has no config, it writes `open-e2ee.config.ts` from the server
 policy. It then adds the `@open-e2ee/oe` devDependency to a `package.json` and
 names the install command, as `oe new` does.
 
+For Sandbox, `oe doctor` reads one Sandbox snapshot, so an outage of
+Production or billing does not stop it. `data.firstDevice` and
+`data.firstAcknowledged` are `true` or `false`. A `null` means that the control
+API gave no value, so do not read it as `false`. They are history, apart from
+the connection checks: a passed check with `firstAcknowledged: true` does not
+prove a new message.
+
 `oe doctor --wait` waits for a managed message that is acknowledged after the
 wait starts. When no message is acknowledged before `--timeout`, it fails with
 `FIRST_MESSAGE_TIMED_OUT`, exit 6, and `next` is the same command. The control
 API reports only whether the first message of a project was ever
 acknowledged, so a project whose first message was acknowledged before the
 wait fails at once with `FIRST_MESSAGE_ALREADY_ACKNOWLEDGED`, exit 1, and
-`next` is `oe doctor`.
+`next` is `oe doctor`. When the control API does not know the state before the
+wait, it fails with `FIRST_MESSAGE_STATE_UNKNOWN`, exit 6.
+
+The wait continues through a temporary failure of the control API, with longer
+pauses, until `--timeout`. It stops at the first refusal. It also stops when
+its evidence is about another target. A Sandbox reset replaces the connection,
+so it gives `SIGNAL_RELAY_CONNECTION_STALE`, exit 1, and `next` is `oe link`.
+These changes give `FIRST_MESSAGE_WAIT_INVALIDATED`, exit 1, and `next` is
+`oe doctor`:
+
+- The service recovers the Sandbox and keeps its connection.
+- The session moves to another organization.
+- The local config file or the connection in `.env.local` changes. The wait
+  does not run a config file that changed.
 
 ## Command contract
 
@@ -550,7 +571,8 @@ also gives that code to a project that it is deleting or that cannot take a
 request yet, so run the command again once. When the refusal stays, the
 service holds an inconsistent record that no `oe` command repairs. `next` is
 empty, and `action.url` is the page where a person reports the slug and the
-error.
+error. `oe doctor` for Sandbox does not read the project list, so its
+`CONTROL_CONFLICT` has only the reason that the control API gives.
 
 `oe config push` applies the Sandbox section, then the Production section. The
 `production` entry under `environments` is the opt-in: without it, a push never
@@ -707,7 +729,16 @@ The variable follows the framework in `package.json`:
 | `vite`                          | `VITE_OPEN_E2EE_SIGNAL_RELAY_URL`        |
 | Any other, or no `package.json` | `OPEN_E2EE_SIGNAL_RELAY_URL`             |
 
-The first match in the table wins. The CLI replaces only its own comment and
+The first match in the table wins. `--env-var NAME` of `oe new` and `oe link`
+chooses another variable, which can be the name of another framework. Later
+commands keep that variable while the comment of the CLI stays on the line
+before it. To go back, give `--env-var` the name that the table gives for the
+app. When the CLI reuses an override across environments, it first checks
+both files. It stops if they name different variables or if the override
+would replace an unrelated setting in the other file. To choose a variable
+for both, run `oe link --env-var NAME`. Sandbox checks read only `.env.local`.
+
+The CLI replaces only its own comment and
 the lines that assign its variable. It keeps every other line, the line
 breaks, an `export` prefix, and the file permissions. Until version 7.0, the
 CLI also sets a line that assigns the old name of its variable. See

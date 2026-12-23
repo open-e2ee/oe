@@ -280,6 +280,51 @@ func TestLinkWithoutArgumentRewritesOnlyTheEnvFiles(t *testing.T) {
 	}
 }
 
+// TestOverrideOfOneFileReplacesNoOtherSetting proves that a command that
+// writes stops before the control API and before any write when the variable of
+// one env file holds something else in the other. A new --env-var ends that
+// state, and Sandbox doctor never depends on the Production file.
+func TestOverrideOfOneFileReplacesNoOtherSetting(t *testing.T) {
+	const unrelated = "CHAT_URL=https://chat.example"
+	api, requested := linkConsole(t, map[string]string{"chat-demo": fmt.Sprintf(linkedProject, "chat-demo")}, "[]")
+	directory := initializedProject(t, "chat-demo")
+	sandbox, production := filepath.Join(directory, ".env.local"), filepath.Join(directory, ".env.production.local")
+	if _, err := envfile.Write(production, envfile.Connection{Variable: "CHAT_URL"}, linkProductionURL); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sandbox, []byte(envfile.Default.Variable+"="+linkSandboxURL+"\n"+unrelated+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := string(mustRead(t, sandbox)) + string(mustRead(t, production))
+	dependencies := Dependencies{API: api, Store: readSession(t), WorkingDir: directory}
+	for _, args := range [][]string{{"link"}, {"config", "push", "--yes"}} {
+		exit, stdout, _ := run(t, dependencies, append([]string{"--json"}, args...)...)
+		if exit != exitFailure || !strings.Contains(decodeEvent(t, []byte(stdout)).Error, "--env-var") {
+			t.Errorf("%v gave exit=%d %s", args, exit, stdout)
+		}
+	}
+	if after := string(mustRead(t, sandbox)) + string(mustRead(t, production)); after != before || len(*requested) != 0 {
+		t.Errorf("a refused command sent %q and left\n%s", *requested, after)
+	}
+	if exit, stdout, _ := run(t, dependencies, "--json", "project", "connection"); exit != 0 || decodeEvent(t, []byte(stdout)).Data["variable"] != envfile.Default.Variable {
+		t.Errorf("project connection gave exit=%d %s", exit, stdout)
+	}
+
+	for _, args := range [][]string{{"link", "--env-var", "CHAT_RELAY"}, {"link"}} {
+		if exit, stdout, _ := run(t, dependencies, append([]string{"--json"}, args...)...); exit != 0 {
+			t.Fatalf("%v gave exit=%d %s", args, exit, stdout)
+		}
+	}
+	for path, expected := range map[string]string{sandbox: linkSandboxURL, production: linkProductionURL} {
+		if value, err := envfile.Read(path, "CHAT_RELAY"); err != nil || value != expected {
+			t.Errorf("%s holds %q (%v), want %q", path, value, err, expected)
+		}
+	}
+	if !strings.Contains(string(mustRead(t, sandbox)), unrelated+"\n") {
+		t.Error("oe link replaced another setting")
+	}
+}
+
 func TestLinkToAnotherProjectNeedsYes(t *testing.T) {
 	api, _ := linkConsole(t, map[string]string{"new-chat": fmt.Sprintf(linkedProject, "new-chat")}, "[]")
 	store := readSession(t)

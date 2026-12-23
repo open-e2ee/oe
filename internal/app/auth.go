@@ -208,7 +208,7 @@ func (r *runner) loginOrganization(ctx context.Context, session credential.Crede
 func setupNext(directory string) string {
 	if path, err := config.Find(directory); err == nil {
 		root := filepath.Dir(path)
-		connection, err := envfile.Detect(root, "")
+		connection, err := envfile.DetectSandbox(root)
 		if err != nil {
 			return "oe doctor"
 		}

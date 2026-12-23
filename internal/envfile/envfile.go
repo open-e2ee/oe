@@ -15,6 +15,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,25 +31,39 @@ import (
 var Default = detected("", envvar.SignalRelayURL)
 
 const (
-	configuredComment   = "# Public Signal Protocol Relay connection. This is not a credential."
+	configuredComment = "# Public Signal Protocol Relay connection. This is not a credential."
+	// overrideComment is the configuredComment of a framework name that a
+	// person chose. The name alone does not show that choice.
+	overrideComment     = "# Public Signal Protocol Relay connection, in the variable of --env-var. This is not a credential."
 	unconfiguredComment = "# Signal Protocol Relay connection is not configured for this environment."
 )
+
+const (
+	sandboxFile    = ".env.local"
+	productionFile = ".env.production.local"
+)
+
+type framework struct {
+	dependency, name string
+	variable         envvar.Name
+}
 
 // frameworks maps a package.json dependency to the variable that the
 // framework exposes to client code. The names match the console mapping in
 // src/lib/managed-signal-relay-setup-guidance.ts. The order is the precedence:
 // other frameworks and their test tools can also depend on vite, so vite is
 // last.
-var frameworks = []struct {
-	dependency, framework string
-	variable              envvar.Name
-}{
+var frameworks = []framework{
 	{"next", "Next.js", envvar.NextSignalRelayURL},
 	{"expo", "Expo", envvar.ExpoSignalRelayURL},
 	{"vite", "Vite", envvar.ViteSignalRelayURL},
 }
 
-var variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var (
+	variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	// connectionPath ends with the publishable key of the environment.
+	connectionPath = regexp.MustCompile(`^/signal/v1/connection/[A-Za-z0-9_-]+$`)
+)
 
 // Connection names the variable that holds the Relay connection URL.
 // Framework is the framework that chose the variable. It is empty when an
@@ -64,17 +80,74 @@ func detected(framework string, name envvar.Name) Connection {
 	return Connection{Framework: framework, Variable: name.Current, Deprecated: name.Deprecated}
 }
 
-// Detect chooses the variable for the app in directory from the dependencies
-// and devDependencies in its package.json. A non-empty override wins, and
-// Detect then does not read package.json. A directory with no package.json
-// gets Default.
+// Detect chooses the variable for the app in directory. A non-empty override
+// wins. Next is the variable of an earlier override, which the env files keep.
+// Otherwise package.json chooses. An override with the name that package.json
+// chooses ends an earlier override, so the variable follows package.json again.
+//
+// Write replaces every assignment of the variable. So Detect refuses an earlier
+// override when the files disagree about the variable, or when it holds
+// something else in the file that does not mark it.
 func Detect(directory, override string) (Connection, error) {
 	if override != "" {
 		if !variableName.MatchString(override) {
 			return Connection{}, fmt.Errorf("%q is not an environment variable name", override)
 		}
+		if automatic, err := manifestConnection(directory); err == nil && automatic.Variable == override {
+			return automatic, nil
+		}
 		return Connection{Variable: override}, nil
 	}
+	sandbox, err := readEnvBlock(directory, sandboxFile)
+	if err != nil {
+		return Connection{}, err
+	}
+	production, err := readEnvBlock(directory, productionFile)
+	if err != nil {
+		return Connection{}, err
+	}
+	if !sandbox.override && !production.override {
+		return manifestConnection(directory)
+	}
+	if sandbox.variable != "" && production.variable != "" && sandbox.variable != production.variable {
+		return Connection{}, fmt.Errorf("%s holds the Relay connection in %s, and %s holds it in %s; choose one variable with oe link --env-var NAME",
+			sandboxFile, sandbox.variable, productionFile, production.variable)
+	}
+	kept := sandbox.variable
+	if kept == "" {
+		kept = production.variable
+	}
+	return inferredOverride(kept, sandbox, production)
+}
+
+// DetectSandbox chooses the variable of .env.local for a command that writes no
+// Production file. It never reads .env.production.local, whose variable says
+// nothing about .env.local.
+func DetectSandbox(directory string) (Connection, error) {
+	sandbox, err := readEnvBlock(directory, sandboxFile)
+	if err != nil {
+		return Connection{}, err
+	}
+	if sandbox.override {
+		return inferredOverride(sandbox.variable, sandbox)
+	}
+	return manifestConnection(directory)
+}
+
+// Write replaces every assignment, including duplicates in a marked file.
+func inferredOverride(variable string, files ...envBlock) (Connection, error) {
+	for _, file := range files {
+		if file.holdsOther(variable) {
+			return Connection{}, fmt.Errorf("%s also holds an unrelated setting. Choose another variable with oe link --env-var NAME", variable)
+		}
+	}
+	return Connection{Variable: variable}, nil
+}
+
+// manifestConnection chooses the variable from the dependencies and
+// devDependencies in package.json. A directory with no package.json gets
+// Default.
+func manifestConnection(directory string) (Connection, error) {
 	path := filepath.Join(directory, "package.json")
 	contents, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -94,10 +167,82 @@ func Detect(directory, override string) (Connection, error) {
 		_, dependency := manifest.Dependencies[candidate.dependency]
 		_, devDependency := manifest.DevDependencies[candidate.dependency]
 		if dependency || devDependency {
-			return detected(candidate.framework, candidate.variable), nil
+			return detected(candidate.name, candidate.variable), nil
 		}
 	}
 	return Default, nil
+}
+
+// frameworkName reports whether package.json can choose variable, or an earlier
+// oe could.
+func frameworkName(variable string) bool {
+	return variable == Default.Variable || variable == Default.Deprecated || slices.ContainsFunc(frameworks, func(candidate framework) bool {
+		return variable == candidate.variable.Current || variable == candidate.variable.Deprecated
+	})
+}
+
+// envBlock is what one env file says about the variable of the connection.
+// variable is the one in the block of Write, or "" when the file has no block.
+// override reports that a person chose variable. After configuredComment, the
+// name of a framework is not an override, so an app that changes its framework
+// gets the new name.
+type envBlock struct {
+	lines    []line
+	variable string
+	override bool
+}
+
+// readEnvBlock reads file in directory. A missing file has no block.
+func readEnvBlock(directory, file string) (envBlock, error) {
+	contents, err := os.ReadFile(filepath.Join(directory, file))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return envBlock{}, err
+	}
+	lines := split(string(contents))
+	comment, variable := writtenBlock(lines)
+	override := variable != "" && (comment == overrideComment || !frameworkName(variable))
+	return envBlock{lines: lines, variable: variable, override: override}, nil
+}
+
+// holdsOther reports whether an assignment of variable has a value that is not
+// empty and not a Relay connection.
+func (b envBlock) holdsOther(variable string) bool {
+	for key, value := range assignments(b.lines) {
+		if key == variable && value != "" && !isConnection(value) {
+			return true
+		}
+	}
+	return false
+}
+
+// writtenBlock returns the comment and the variable of the first block of
+// Write in lines, or "" when they hold none. The value must be a Relay
+// connection: a person can edit the file, and Write replaces every assignment
+// of the variable that Detect chooses. A line inside a quoted value is part of
+// that value, never a block.
+func writtenBlock(lines []line) (comment, variable string) {
+	for index := 0; index < len(lines); index++ {
+		key, value, _, isAssignment := assignment(lines[index].text)
+		if !isAssignment {
+			comment = lines[index].text
+			continue
+		}
+		end := valueEnd(lines, index, value)
+		if (comment == configuredComment || comment == overrideComment) && variableName.MatchString(key) &&
+			isConnection(unquote(lines, index, end, value)) {
+			return comment, key
+		}
+		comment, index = "", end
+	}
+	return "", ""
+}
+
+// isConnection reports whether value is the URL of a Relay connection, on any
+// host, because a test or a local Relay has its own.
+func isConnection(value string) bool {
+	parsed, err := url.Parse(value)
+	return err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Host != "" && parsed.User == nil &&
+		parsed.RawQuery == "" && parsed.Fragment == "" && connectionPath.MatchString(parsed.EscapedPath())
 }
 
 // line is one line of an env file. ending is "\n", "\r\n", or "" for a last
@@ -165,7 +310,8 @@ func Write(path string, connection Connection, signalRelayURL string) (deprecate
 			end = valueEnd(lines, index, value)
 		}
 		isDeprecated := isAssignment && connection.Deprecated != "" && key == connection.Deprecated
-		owned := lines[index].text == configuredComment || lines[index].text == unconfiguredComment || (isAssignment && key == variable) || isDeprecated
+		isComment := slices.Contains([]string{configuredComment, overrideComment, unconfiguredComment}, lines[index].text)
+		owned := isComment || (isAssignment && key == variable) || isDeprecated
 		if !owned {
 			output = append(output, lines[index:end+1]...)
 			index = end
@@ -191,7 +337,11 @@ func Write(path string, connection Connection, signalRelayURL string) (deprecate
 		if exported {
 			prefix = "export "
 		}
-		replacement = []line{{configuredComment, newline}, {prefix + variable + "=" + signalRelayURL, newline}}
+		comment := configuredComment
+		if connection.Deprecated == "" && frameworkName(variable) {
+			comment = overrideComment
+		}
+		replacement = []line{{comment, newline}, {prefix + variable + "=" + signalRelayURL, newline}}
 		if deprecated {
 			prefix = ""
 			if deprecatedExported {
@@ -253,20 +403,31 @@ func Read(path, variable string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	lines := split(string(contents))
 	result := ""
-	for index := 0; index < len(lines); index++ {
-		key, value, _, isAssignment := assignment(lines[index].text)
-		if !isAssignment {
-			continue
-		}
-		end := valueEnd(lines, index, value)
+	for key, value := range assignments(split(string(contents))) {
 		if key == variable {
-			result = unquote(lines, index, end, value)
+			result = value
 		}
-		index = end
 	}
 	return result, nil
+}
+
+// assignments yields the key and the unquoted value of each assignment in
+// lines.
+func assignments(lines []line) iter.Seq2[string, string] {
+	return func(yield func(string, string) bool) {
+		for index := 0; index < len(lines); index++ {
+			key, value, _, isAssignment := assignment(lines[index].text)
+			if !isAssignment {
+				continue
+			}
+			end := valueEnd(lines, index, value)
+			if !yield(key, unquote(lines, index, end, value)) {
+				return
+			}
+			index = end
+		}
+	}
 }
 
 // unquote returns the value of the assignment on lines[start:end+1], whose
