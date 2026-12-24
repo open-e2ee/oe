@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/open-e2ee/oe/internal/agent"
@@ -88,9 +89,8 @@ type runner struct {
 	credentialSource string
 	// session is the stored session that the run uses. It is empty before
 	// access. A login or a switch of the run replaces it, and a refresh renews it.
-	session                credential.Credential
-	protectionBypass       string
-	protectionBypassSource string
+	session    credential.Credential
+	protection control.Protection
 }
 
 func Run(ctx context.Context, args []string, dependencies Dependencies) int {
@@ -166,20 +166,6 @@ func Run(ctx context.Context, args []string, dependencies Dependencies) int {
 	if err := validateControlURL(global.controlURL); err != nil {
 		return fail(writer, command, args, global.environment, usageError(command, err.Error()))
 	}
-	protectionBypass := strings.TrimSpace(dependencies.Getenv(envvar.ProtectionBypass.Current))
-	protectionBypassSource := "none"
-	if protectionBypass != "" {
-		protectionBypassSource = "environment"
-	} else {
-		profile, _ := credential.Profile(global.controlURL)
-		// Session resolution reports store errors. Local commands can still run.
-		if stored, err := dependencies.Store.Get(profile); err == nil {
-			protectionBypass = strings.TrimSpace(stored.ProtectionBypass)
-			if protectionBypass != "" {
-				protectionBypassSource = "keychain"
-			}
-		}
-	}
 	api := dependencies.API
 	if api == nil {
 		api, err = control.New(global.controlURL, dependencies.HTTP)
@@ -188,7 +174,6 @@ func Run(ctx context.Context, args []string, dependencies Dependencies) int {
 		}
 	}
 	if client, ok := api.(*control.Client); ok {
-		client.SetProtectionBypass(protectionBypass)
 		client.SetCLIVersion(Version)
 	}
 	identities := dependencies.Identities
@@ -210,7 +195,6 @@ func Run(ctx context.Context, args []string, dependencies Dependencies) int {
 		underAgent:          underAgent,
 		agentExplicit:       global.agent == agent.Yes,
 		harness:             harness,
-		protectionBypass:    protectionBypass, protectionBypassSource: protectionBypassSource,
 	}
 	if err := r.execute(ctx, command, commandArgs); err != nil {
 		if r.credentialSource == "environment" {
@@ -274,6 +258,14 @@ func (r *runner) execute(ctx context.Context, command string, args []string) err
 // runCanonical keeps each command's existing local parser and domain handler.
 // Cobra selects the command path before this boundary.
 func (r *runner) runCanonical(ctx context.Context, command string, args []string) error {
+	local := command == "agent" ||
+		command == "auth" && len(args) > 0 && args[0] == "logout" ||
+		command == "notifications" && len(args) > 0 && args[0] == "apple-filtering-request"
+	if !local {
+		if err := r.prepareProtection(); err != nil {
+			return usageError(command, err.Error())
+		}
+	}
 	switch command {
 	case "new":
 		return r.new(ctx, args)
@@ -349,8 +341,8 @@ func (r *runner) interactiveLogin(ctx context.Context, timeout time.Duration, an
 				AccessToken: token.AccessToken, ExpiresAt: token.ExpiresAt,
 				RefreshToken: token.RefreshToken,
 			}
-			if r.protectionBypassSource == "environment" {
-				value.ProtectionBypass = r.protectionBypass
+			if r.protection.Source == "environment" {
+				value.ProtectionBypass = r.protection.Bypass
 			}
 			value, err = r.sessions.CommitLogin(ctx, profile, login, value)
 			if err != nil {
@@ -762,6 +754,57 @@ func openBrowser(target string) error {
 		command = exec.Command("xdg-open", target)
 	}
 	return command.Start()
+}
+
+// prepareProtection selects the provider credential of the run before its first
+// request.
+func (r *runner) prepareProtection() error {
+	profile, _ := credential.Profile(r.controlURL)
+	// Session resolution reports store errors.
+	readStoredBypass := sync.OnceValue(func() string {
+		stored, _ := r.store.Get(profile)
+		return stored.ProtectionBypass
+	})
+	protection, err := control.SelectProtection(r.controlURL, r.getenv(envvar.ProtectionBypass.Current), r.getenv(envvar.AccessServiceToken), readStoredBypass)
+	if err != nil {
+		return err
+	}
+	// A run with OPEN_E2EE_ACCESS_TOKEN needs no keychain read. Each other run
+	// uses the stored session, so a misplaced Access token stops it.
+	if strings.TrimSpace(r.getenv(envvar.AccessToken.Current)) == "" {
+		if err := control.CheckStoredBypass(readStoredBypass()); err != nil {
+			return err
+		}
+	}
+	r.protection = protection
+	if protection.Retired {
+		r.store = withoutBypassStore{r.store, profile}
+		r.sessions = credential.NewSessions(r.store)
+	}
+	if client, ok := r.api.(*control.Client); ok {
+		client.SetProtection(protection)
+	}
+	return nil
+}
+
+type withoutBypassStore struct {
+	credential.Store
+	profile string
+}
+
+func (s withoutBypassStore) Get(profile string) (credential.Credential, error) {
+	value, err := s.Store.Get(profile)
+	if profile == s.profile {
+		value.ProtectionBypass = ""
+	}
+	return value, err
+}
+
+func (s withoutBypassStore) Set(profile string, value credential.Credential) error {
+	if profile == s.profile {
+		value.ProtectionBypass = ""
+	}
+	return s.Store.Set(profile, value)
 }
 
 func sleepContext(ctx context.Context, duration time.Duration) error {

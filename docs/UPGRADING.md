@@ -30,6 +30,29 @@ must unset it. To repeat a reset, run the command in `data.retry`. A retry
 command from an earlier CLI has no target, so the new CLI refuses it: run
 `oe link PROJECT --dry-run` and check if the Sandbox version changed.
 
+## Deployment protection and redirects
+
+These changes apply when `oe help` lists `OPEN_E2EE_ACCESS_SERVICE_TOKEN`.
+
+- The production control URL, `https://console.open-e2ee.dev/api/cli`, no longer
+  uses a Vercel bypass. `oe` ignores `OPEN_E2EE_PROTECTION_BYPASS` there and drops
+  the stored bypass when it next saves the session. Remove the variable from
+  scripts that use only production.
+- `oe` no longer follows a redirect from a control URL. It fails with
+  `CONTROL_REDIRECT_REFUSED` and exit code 1. If a script sets `--control-url` to an
+  address that redirects, set the final address.
+- Set `OPEN_E2EE_ACCESS_SERVICE_TOKEN` to a Cloudflare Access service token, as
+  `ID:SECRET`, for `https://stage.console.open-e2ee.dev/api/cli` or
+  `https://console-stage-workers.open-e2ee.dev/api/cli`. `oe` never stores it, so set
+  it for each command.
+- When `https://stage.console.open-e2ee.dev/api/cli` moves from Vercel to Cloudflare
+  Access, unset `OPEN_E2EE_PROTECTION_BYPASS` and set
+  `OPEN_E2EE_ACCESS_SERVICE_TOKEN`. If the host moves back, unset
+  `OPEN_E2EE_ACCESS_SERVICE_TOKEN`. Any stored Vercel bypass is still there. `oe`
+  refuses a command that has both variables.
+- If `oe` reports that the stored bypass holds an Access service token, run
+  `oe auth logout`, then `oe auth login`.
+
 ## Upgrade to 6.0
 
 Version 6.0 renames each OpenE2EE Signal Protocol Relay name that `oe` keeps in

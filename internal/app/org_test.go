@@ -374,12 +374,13 @@ func TestOrgSwitchPreservesStoredProtectionBypass(t *testing.T) {
 	fixture := newOrgFixture(t)
 	value := fixture.stored(t)
 	value.ProtectionBypass = "stored-bypass"
+	fixture.profile = "https://console.example"
 	if err := fixture.memory.Set(fixture.profile, value); err != nil {
 		t.Fatal(err)
 	}
 	deps := fixture.dependencies()
 	deps.Getenv = environment(map[string]string{"OPEN_E2EE_PROTECTION_BYPASS": "override-bypass"})
-	exit, stdout, stderr := run(t, deps, "--json", "org", "switch", "org_beta")
+	exit, stdout, stderr := run(t, deps, "--json", "--control-url", customControlURL, "org", "switch", "org_beta")
 	if exit != 0 {
 		t.Fatal("organization switch failed")
 	}

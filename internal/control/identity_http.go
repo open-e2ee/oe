@@ -50,11 +50,11 @@ func identityTransportFailure(code string) error {
 }
 
 type identityHTTP struct {
-	address          IdentityAddress
-	client           http.Client
-	protectionBypass string
-	cliVersion       string
-	now              func() time.Time
+	address    IdentityAddress
+	client     http.Client
+	protection Protection
+	cliVersion string
+	now        func() time.Time
 }
 
 func (c *Client) Identity(address IdentityAddress) (IdentityTransport, error) {
@@ -65,7 +65,7 @@ func (c *Client) Identity(address IdentityAddress) (IdentityTransport, error) {
 	if err != nil || !base.Equal(address.ControlBase()) {
 		return nil, identityTransportFailure("IDENTITY_CONTEXT_CHANGED")
 	}
-	client := *c.http
+	client := *withoutRedirects(c.http)
 	// A fresh HTTP/1 connection also avoids net/http's transparent replay on
 	// reused connections or HTTP/2 stream refusal. Custom RoundTrippers are
 	// explicit dependencies and receive exactly one RoundTrip invocation.
@@ -87,12 +87,9 @@ func (c *Client) Identity(address IdentityAddress) (IdentityTransport, error) {
 		}
 		client.Transport = isolated
 	}
-	client.CheckRedirect = func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}
 	// Identity never uses a caller cookie jar or follows a changed destination.
 	client.Jar = nil
-	return &identityHTTP{address: address, client: client, protectionBypass: c.protectionBypass, cliVersion: c.cliVersion, now: time.Now}, nil
+	return &identityHTTP{address: address, client: client, protection: c.protection, cliVersion: c.cliVersion, now: time.Now}, nil
 }
 
 // A timer notification can lag its logical deadline. Check both at each phase.
@@ -141,9 +138,7 @@ func (c *identityHTTP) request(ctx context.Context, credential CredentialRequest
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	if c.protectionBypass != "" {
-		request.Header.Set("x-vercel-protection-bypass", c.protectionBypass)
-	}
+	c.protection.apply(request.Header)
 	if c.cliVersion != "" {
 		request.Header.Set("OpenE2EE-CLI-Version", c.cliVersion)
 	}
@@ -170,6 +165,9 @@ func (c *identityHTTP) request(ctx context.Context, credential CredentialRequest
 		return identityTransportFailure("IDENTITY_RESPONSE_TOO_LARGE")
 	}
 	if response.StatusCode != http.StatusOK {
+		if blocked := c.protection.blocked(response, data); blocked != nil {
+			return blocked
+		}
 		var failure struct {
 			Code string `json:"code"`
 		}

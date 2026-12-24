@@ -37,7 +37,7 @@ func TestIdentityTransportUsesExactScopeWithoutOperationOrRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.SetProtectionBypass("BYPASS_CANARY")
+	client.SetProtection(Protection{Bypass: "BYPASS_CANARY"})
 	client.SetCLIVersion("3.8.3")
 	result, err := client.CheckIdentity(t.Context(), CredentialRequest{AccessToken: "CLI_CANARY", OperationID: "must-not-send"}, "identity-fixture", "production", identity.Draft{Target: identity.Profile{Mode: "device-owned"}})
 	if err != nil || result.State != "not_applicable" || calls != 1 {
@@ -102,7 +102,7 @@ func TestIdentityTransportNeverForwardsAssertionsThroughRedirects(t *testing.T) 
 	}))
 	defer origin.Close()
 	client, _ := New(origin.URL, origin.Client())
-	client.SetProtectionBypass("BYPASS_CANARY")
+	client.SetProtection(Protection{Bypass: "BYPASS_CANARY"})
 	_, err := client.CheckIdentity(t.Context(), CredentialRequest{}, "fixture", "production", identity.Draft{Target: identity.Profile{Mode: "custom-token"}, Assertion: "ASSERTION_CANARY"})
 	if err == nil || forwarded != 0 {
 		t.Fatal("identity input followed a redirect")

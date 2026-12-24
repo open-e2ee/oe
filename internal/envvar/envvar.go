@@ -32,6 +32,12 @@ var (
 	OperationID       = Name{"OPEN_E2EE_OPERATION_ID", "OE_OPERATION_ID"}
 )
 
+// AccessServiceToken holds a Cloudflare Access service token as ID:SECRET. oe
+// reads it only from the shell and never stores it. The main function removes it
+// from the process environment, so no child process inherits it. It has no
+// deprecated name.
+const AccessServiceToken = "OPEN_E2EE_ACCESS_SERVICE_TOKEN"
+
 // The variables that hold the Relay connection URL in the app's env files.
 // Next.js, Expo, and Vite expose a variable to client code only when it has
 // the framework prefix.

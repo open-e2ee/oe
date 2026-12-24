@@ -20,10 +20,10 @@ import (
 )
 
 type Client struct {
-	baseURL          *url.URL
-	http             *http.Client
-	protectionBypass string
-	cliVersion       string
+	baseURL    *url.URL
+	http       *http.Client
+	protection Protection
+	cliVersion string
 	// credentialSource is the source of the credential of the run. Each
 	// request names the environment source in OpenE2EE-CLI-Credential-Source.
 	credentialSource string
@@ -299,14 +299,7 @@ func (c *Client) doForm(ctx context.Context, endpoint string, form url.Values, o
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	refresh := form.Get("grant_type") == "refresh_token"
-	client := c.http
-	if refresh {
-		// Following a redirect can send the same refresh token twice.
-		direct := *client
-		direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		client = &direct
-	}
-	response, err := client.Do(request)
+	response, err := withoutRedirects(c.http).Do(request)
 	if err != nil {
 		if connection, ok := errors.AsType[*net.OpError](err); refresh && (!ok || connection.Op != "dial") {
 			return ErrRefreshUncertain
@@ -573,9 +566,10 @@ func validateTerms(terms Terms) error {
 	return nil
 }
 
-// SetProtectionBypass sets the secret for control requests. Call it before use.
-func (c *Client) SetProtectionBypass(value string) {
-	c.protectionBypass = strings.TrimSpace(value)
+// SetProtection sets the provider credential for control requests. Call it
+// before use.
+func (c *Client) SetProtection(value Protection) {
+	c.protection = value
 }
 
 // SetCLIVersion sets the version of oe that each control request declares in
@@ -594,21 +588,9 @@ func (c *Client) SetCredentialSource(value string) {
 
 func (c *Client) do(ctx context.Context, method, endpoint string, credential CredentialRequest, body, output any) (err error) {
 	defer func() {
-		err = sanitizeCredentialError(err, credential.AccessToken, c.protectionBypass)
+		err = sanitizeCredentialError(err, credential.AccessToken, c.protection.Bypass, c.protection.accessID, c.protection.accessSecret)
 	}()
-	httpClient := *c.http
-	httpClient.CheckRedirect = func(request *http.Request, via []*http.Request) error {
-		if request.URL.Scheme != c.baseURL.Scheme || request.URL.Host != c.baseURL.Host {
-			request.Header.Del("x-vercel-protection-bypass")
-		}
-		if c.http.CheckRedirect != nil {
-			return c.http.CheckRedirect(request, via)
-		}
-		if len(via) >= 10 {
-			return errors.New("stopped after 10 redirects")
-		}
-		return nil
-	}
+	httpClient := withoutRedirects(c.http)
 	encoded, err := encodeBody(body)
 	if err != nil {
 		return err
@@ -630,9 +612,7 @@ func (c *Client) do(ctx context.Context, method, endpoint string, credential Cre
 		if c.credentialSource == "environment" {
 			request.Header.Set("OpenE2EE-CLI-Credential-Source", "environment")
 		}
-		if c.protectionBypass != "" {
-			request.Header.Set("x-vercel-protection-bypass", c.protectionBypass)
-		}
+		c.protection.apply(request.Header)
 		if body != nil {
 			request.Header.Set("Content-Type", "application/json")
 		}
@@ -649,7 +629,7 @@ func (c *Client) do(ctx context.Context, method, endpoint string, credential Cre
 			}
 			return fmt.Errorf("control request failed: %w", err)
 		}
-		err = decodeResponse(response, output)
+		err = c.protection.classify(response, decodeResponse(response, output))
 		response.Body.Close()
 		if err == nil {
 			return nil
@@ -778,10 +758,7 @@ func decodeResponse(response *http.Response, output any) error {
 			message = http.StatusText(response.StatusCode)
 		}
 		if decodeErr == nil && problem.deploymentProtection(response.StatusCode) {
-			return &APIError{
-				Status: response.StatusCode, Code: "DEPLOYMENT_PROTECTION_REQUIRED",
-				Message: "Vercel deployment protection blocked the control API. Ask the deployment owner for a valid bypass and set OPEN_E2EE_PROTECTION_BYPASS. Then retry.",
-			}
+			return &APIError{Status: response.StatusCode, Code: protectionRequired, Message: vercelProtection}
 		}
 		return &APIError{
 			Status: response.StatusCode, Code: problem.Code, Message: message,

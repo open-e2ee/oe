@@ -204,7 +204,8 @@ var exitCodeSurface = []exitCodeSpec{
 var variableSurface = []variableSpec{
 	{"OPEN_E2EE_ACCESS_TOKEN", "A scoped CI credential. It takes precedence over the stored session, and oe auth login never replaces it. The CLI keeps it in memory and never stores it."},
 	{"OPEN_E2EE_ACCESS_TOKEN_SCOPES", "The scopes of OPEN_E2EE_ACCESS_TOKEN, separated by commas or spaces."},
-	{"OPEN_E2EE_PROTECTION_BYPASS", "A protection bypass secret for the control URL. Login stores it with that session. It takes precedence over the stored bypass and never appears in output."},
+	{"OPEN_E2EE_PROTECTION_BYPASS", "A Vercel protection bypass secret for the control URL. Login stores it with that session. It takes precedence over the stored bypass and never appears in output. The production control URL ignores it."},
+	{"OPEN_E2EE_ACCESS_SERVICE_TOKEN", "A Cloudflare Access service token as ID:SECRET, for https://stage.console.open-e2ee.dev/api/cli and https://console-stage-workers.open-e2ee.dev/api/cli only. The CLI keeps it in memory and never stores it. Do not set it together with OPEN_E2EE_PROTECTION_BYPASS."},
 	{"OPEN_E2EE_ENV", "The environment of doctor, identity, project, and notifications when --env is not given: sandbox or production. new and config ignore it."},
 	{"OPEN_E2EE_OPERATION_ID", "The idempotency key for each remote mutation of one run. Set it only to repeat the same command."},
 }

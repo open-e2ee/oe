@@ -265,7 +265,7 @@ func TestLateLoginKeepsTheChangeOfAnotherTerminal(t *testing.T) {
 			}), nil, "auth", "login")
 			got := shared.stored()
 			if test.stores {
-				if exit != 0 || got.RefreshToken != "refresh-late" || got.ProtectionBypass != "bypass-old" {
+				if exit != 0 || got.RefreshToken != "refresh-late" || got.ProtectionBypass != "" {
 					t.Fatalf("the login did not replace its own session: exit=%d %#v stored=%+v", exit, result, got)
 				}
 				return
@@ -430,7 +430,7 @@ func TestTwoProcessesSendOneRefreshToken(t *testing.T) {
 		rest[i] = string(output)
 	}
 	got, err := store.Get(shared.profile)
-	if err != nil || got.RefreshToken != "refresh-rotated" || got.ProtectionBypass != "bypass-old" {
+	if err != nil || got.RefreshToken != "refresh-rotated" || got.ProtectionBypass != "" {
 		t.Errorf("the refreshed session is not stored: %v", err)
 	}
 	if used := "used " + got.AccessToken + "\n"; rest != [2]string{used, used} {
