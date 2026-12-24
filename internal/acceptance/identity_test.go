@@ -137,7 +137,7 @@ func TestBuiltBinaryLinksExistingProjectAndReadsExplicitIdentity(t *testing.T) {
 		for _, entry := range os.Environ() {
 			name, _, _ := strings.Cut(entry, "=")
 			switch name {
-			case "OPEN_E2EE_ACCESS_TOKEN", "OPEN_E2EE_ACCESS_TOKEN_SCOPES", "OPEN_E2EE_ENV", "OPEN_E2EE_OPERATION_ID", "OPEN_E2EE_PROTECTION_BYPASS",
+			case "OPEN_E2EE_ACCESS_TOKEN", "OPEN_E2EE_ACCESS_TOKEN_SCOPES", "OPEN_E2EE_ENV", "OPEN_E2EE_OPERATION_ID", "OPEN_E2EE_PROTECTION_BYPASS", "OPEN_E2EE_ACCESS_SERVICE_TOKEN",
 				"OE_ACCESS_TOKEN", "OE_ACCESS_TOKEN_SCOPES", "OE_ENV", "OE_OPERATION_ID", "OE_PROTECTION_BYPASS":
 				continue
 			}

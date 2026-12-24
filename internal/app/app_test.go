@@ -698,7 +698,7 @@ func TestFailedControlRequestNeverPrintsProtectionBypass(t *testing.T) {
 	for _, transportFailure := range []bool{false, true} {
 		for _, mode := range []string{"--json", "--agent=no"} {
 			store := credential.NewMemory()
-			storeCredential(t, store)
+			storeAt(t, store, customControlURL, credential.Credential{AccessToken: "test-token"})
 			client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 				if request.Header.Get("x-vercel-protection-bypass") != bypass {
 					t.Error("runner did not configure the protection bypass")
@@ -712,7 +712,7 @@ func TestFailedControlRequestNeverPrintsProtectionBypass(t *testing.T) {
 				}, nil
 			})}
 			var stdout, stderr bytes.Buffer
-			exit := Run(t.Context(), []string{mode, "auth", "status"}, Dependencies{
+			exit := Run(t.Context(), []string{mode, "--control-url", customControlURL, "auth", "status"}, Dependencies{
 				Store: store, HTTP: client, Out: &stdout, Err: &stderr, WorkingDir: t.TempDir(),
 				Getenv: environment(map[string]string{"OPEN_E2EE_PROTECTION_BYPASS": bypass}),
 			})

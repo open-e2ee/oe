@@ -91,7 +91,7 @@ func TestWorkOSDeviceAuthorizationAndRefreshStayOffTheControlOrigin(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.SetProtectionBypass("control-bypass")
+	client.SetProtection(Protection{Bypass: "control-bypass"})
 	authorization, err := client.StartAuthorization(context.Background(), AuthorizationRequest{})
 	if err != nil {
 		t.Fatal(err)
@@ -742,7 +742,7 @@ func TestProtectionBypassControlRequests(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			client.SetProtectionBypass("  " + bypass + "  ")
+			client.SetProtection(Protection{Bypass: bypass})
 			if err := client.Health(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -756,44 +756,22 @@ func TestProtectionBypassControlRequests(t *testing.T) {
 	}
 }
 
-func TestProtectionBypassDoesNotFollowCrossOriginRedirects(t *testing.T) {
+func TestControlRequestsRefuseRedirects(t *testing.T) {
 	var received atomic.Int32
-	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		received.Add(1)
-		if r.Header.Get("x-vercel-protection-bypass") != "" {
-			t.Error("redirect exposed the protection bypass")
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
+	destination := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { received.Add(1) }))
 	defer destination.Close()
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("x-vercel-protection-bypass") != "control-bypass" {
-			t.Error("control request omitted the protection bypass")
-		}
 		http.Redirect(w, r, destination.URL, http.StatusFound)
 	}))
 	defer origin.Close()
-	for _, customRedirect := range []bool{false, true} {
-		httpClient := origin.Client()
-		if customRedirect {
-			httpClient.CheckRedirect = func(r *http.Request, via []*http.Request) error {
-				if r.Header.Get("x-vercel-protection-bypass") != "" {
-					t.Error("redirect hook received the protection bypass")
-				}
-				return nil
-			}
-		}
-		client, err := New(origin.URL, httpClient)
-		if err != nil {
-			t.Fatal(err)
-		}
-		client.SetProtectionBypass("control-bypass")
-		if err := client.Health(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+	client, err := New(origin.URL, origin.Client())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if received.Load() != 2 {
-		t.Fatal("redirect destinations were not reached")
+	client.SetProtection(Protection{Bypass: "control-bypass"})
+	refusal, ok := errors.AsType[*APIError](client.Health(t.Context()))
+	if !ok || refusal.Code != "CONTROL_REDIRECT_REFUSED" || received.Load() != 0 {
+		t.Fatalf("redirect: %#v, destination requests=%d", refusal, received.Load())
 	}
 }
 
@@ -812,7 +790,7 @@ func TestProtectionBypassIsRedactedFromControlErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.SetProtectionBypass(bypass)
+	client.SetProtection(Protection{Bypass: bypass})
 	err = client.Health(t.Context())
 	if err == nil || strings.Contains(err.Error(), bypass) {
 		t.Fatal("control error exposed the protection bypass or did not fail")

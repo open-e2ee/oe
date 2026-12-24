@@ -40,7 +40,15 @@ The environment value takes precedence over the stored value. The CLI sends
 `x-vercel-protection-bypass` only to the control URL, never to WorkOS or another
 host. The bypass value never appears in output. `oe auth status` reports
 `data.protectionBypass.source` as `environment`, `keychain`, or `none`.
-`oe auth logout` removes the stored session and its bypass.
+`oe auth logout` removes the stored session and its bypass. The production
+control URL ignores the bypass.
+
+For a staging control URL behind Cloudflare Access, the person sets
+`OPEN_E2EE_ACCESS_SERVICE_TOKEN` to `ID:SECRET` for each command. The CLI never
+stores it and accepts it only for `https://stage.console.open-e2ee.dev/api/cli`
+and `https://console-stage-workers.open-e2ee.dev/api/cli`. Do not set it together
+with `OPEN_E2EE_PROTECTION_BYPASS`. If the code is `CONTROL_REDIRECT_REFUSED`, the
+control URL redirects and `oe` does not follow it. Check `--control-url`.
 
 ## The organization
 

@@ -27,6 +27,7 @@ func TestMain(m *testing.M) {
 		os.Unsetenv(name)
 	}
 	os.Unsetenv(envvar.Environment.Current)
+	os.Unsetenv(envvar.AccessServiceToken)
 	for _, name := range envvar.Shell() {
 		os.Unsetenv(name.Deprecated)
 	}

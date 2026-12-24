@@ -328,7 +328,7 @@ func (r *runner) authStatus(ctx context.Context, args []string) error {
 		return err
 	}
 	data := sessionData(identity, session.Source)
-	data["protectionBypass"] = map[string]any{"source": r.protectionBypassSource}
+	data["protectionBypass"] = map[string]any{"source": r.protection.Source}
 	data["terms"] = terms.State
 	data["canAccept"] = terms.CanAccept
 
@@ -348,8 +348,8 @@ func (r *runner) authStatus(ctx context.Context, args []string) error {
 			message += "\nOrganizations: " + organizationSummary(list)
 		}
 	}
-	if r.protectionBypassSource != "none" {
-		message += "\nProtection bypass: " + r.protectionBypassSource + "."
+	if r.protection.Source != "none" {
+		message += "\nProtection bypass: " + r.protection.Source + "."
 	}
 	return r.out.Success("auth status", message, data)
 }

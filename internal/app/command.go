@@ -91,11 +91,12 @@ var humanExitCode = map[int]string{
 }
 
 var humanVariable = map[string]string{
-	"OPEN_E2EE_ACCESS_TOKEN":        "Scoped CI credential. Overrides the stored session; never stored by oe.",
-	"OPEN_E2EE_ACCESS_TOKEN_SCOPES": "Token scopes, separated by commas or spaces.",
-	"OPEN_E2EE_PROTECTION_BYPASS":   "Control URL bypass secret. Overrides the stored bypass; never appears in output.",
-	"OPEN_E2EE_ENV":                 "Default environment for doctor, identity, project, and notifications. New and config ignore it.",
-	"OPEN_E2EE_OPERATION_ID":        "The idempotency key for each remote mutation of one run. Set it only to repeat the same command.",
+	"OPEN_E2EE_ACCESS_TOKEN":         "Scoped CI credential. Overrides the stored session; never stored by oe.",
+	"OPEN_E2EE_ACCESS_TOKEN_SCOPES":  "Token scopes, separated by commas or spaces.",
+	"OPEN_E2EE_PROTECTION_BYPASS":    "Vercel bypass secret for the control URL. Overrides the stored bypass; never appears in output.",
+	"OPEN_E2EE_ACCESS_SERVICE_TOKEN": "Cloudflare Access token for staging. Never stored.",
+	"OPEN_E2EE_ENV":                  "Default environment for doctor, identity, project, and notifications. New and config ignore it.",
+	"OPEN_E2EE_OPERATION_ID":         "The idempotency key for each remote mutation of one run. Set it only to repeat the same command.",
 }
 
 // commandTree supplies one canonical command hierarchy. Local handlers retain

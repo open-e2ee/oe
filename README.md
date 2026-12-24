@@ -456,7 +456,11 @@ Open https://.../device?user_code=ABCD-EFGH and confirm that it shows the code A
 On another device, go to https://.../device and enter ABCD-EFGH.
 ```
 
-For a control URL behind Vercel Authentication, set `OPEN_E2EE_PROTECTION_BYPASS`
+The production control URL, `https://console.open-e2ee.dev/api/cli`, needs no
+deployment credential. `oe` ignores `OPEN_E2EE_PROTECTION_BYPASS` there and
+removes a bypass that an earlier version stored when it next saves that session.
+
+For another control URL behind Vercel Authentication, set `OPEN_E2EE_PROTECTION_BYPASS`
 before login. The CLI trims whitespace and sends the value in
 `x-vercel-protection-bypass` only to the control URL. It never sends this header
 to WorkOS or another host. Login stores the value with the session for that
@@ -466,6 +470,34 @@ An expired session removes only its session credentials and keeps this bypass
 for the next login. Explicit `oe auth logout` removes both. If Vercel blocks a
 request, `DEPLOYMENT_PROTECTION_REQUIRED` exits 5 and asks for a valid
 `OPEN_E2EE_PROTECTION_BYPASS`. Another login cannot bypass deployment protection.
+
+For a control URL behind Cloudflare Access, set `OPEN_E2EE_ACCESS_SERVICE_TOKEN` to
+the service token as `ID:SECRET` for each command. `oe` accepts it only for these
+exact control URLs:
+
+- `https://stage.console.open-e2ee.dev/api/cli`. Set the token when Cloudflare
+  Access protects this URL. Without the token, `oe` uses the Vercel bypass rules
+  above. A command that uses the token neither sends nor removes the stored
+  bypass.
+- `https://console-stage-workers.open-e2ee.dev/api/cli`. This URL always needs the
+  token and accepts no Vercel bypass.
+
+The CLI sends the token in `CF-Access-Client-Id` and `CF-Access-Client-Secret` only
+to the control URL. It never stores the token, prints it, or passes it to a child
+process. `oe` stops before the first request, with exit code 2, when:
+
+- the token is malformed or is set for another control URL
+- `OPEN_E2EE_ACCESS_SERVICE_TOKEN` and `OPEN_E2EE_PROTECTION_BYPASS` are both set for
+  one of these URLs
+- `OPEN_E2EE_PROTECTION_BYPASS` holds an Access service token
+- the stored bypass of the session holds an Access service token. Run
+  `oe auth logout` to remove it.
+
+If Cloudflare Access blocks a request, `DEPLOYMENT_PROTECTION_REQUIRED` exits 5.
+
+`oe` does not follow a redirect from a control URL. Unless the redirect goes to the
+Cloudflare Access login of one of these URLs, the command fails with
+`CONTROL_REDIRECT_REFUSED` and exit code 1. Check `--control-url`.
 
 Under an agent, `oe` does not open the browser. It writes a pending event, then
 the result after the person approves, so start the command in the background and
@@ -798,7 +830,8 @@ scoped `OPEN_E2EE_ACCESS_TOKEN`. The CLI keeps it in memory and never stores it.
 
 If the control URL needs `OPEN_E2EE_PROTECTION_BYPASS`, login stores that secret with the
 session in the keychain. The environment value takes precedence. The header
-goes only to the control URL, and the value never appears in output.
+goes only to the control URL, and the value never appears in output. The CLI
+never stores `OPEN_E2EE_ACCESS_SERVICE_TOKEN`.
 
 Each project has one writer mode:
 
@@ -942,7 +975,12 @@ credential, authentication, authorization, or cryptographic defect.
 stores with the session for the control URL. The environment value takes
 precedence over the stored bypass. The CLI sends the header only to the control
 URL. The bypass value never appears in output. `oe auth logout` removes the
-stored session and its bypass.
+stored session and its bypass. The production control URL uses no bypass.
+
+`OPEN_E2EE_ACCESS_SERVICE_TOKEN` stays in memory. The CLI sends it only to the two
+exact control URLs that accept it, and removes it from the environment of each
+child process. The CLI follows no redirect from a control URL, so no credential
+goes to the target of a redirect.
 
 ## License
 

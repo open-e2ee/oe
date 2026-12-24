@@ -58,6 +58,8 @@ func identityPublicFailure(err error) error {
 	code, exit, next := "IDENTITY_UNAVAILABLE", exitTemporary, "oe help identity"
 	if value, ok := errors.AsType[*control.APIError](err); ok {
 		switch value.Code {
+		case "DEPLOYMENT_PROTECTION_REQUIRED":
+			return identityCommandProblem(value.Code, value.Message, "", exitPersonAction)
 		case "AUTHENTICATION_REQUIRED", "INVALID_SESSION", "ACCESS_TOKEN_INVALID", "SESSION_EXPIRED":
 			code, exit, next = value.Code, exitAuthentication, "oe auth login"
 		case "IDENTITY_INPUT_INVALID", "IDENTITY_METHOD_NOT_ALLOWED", "IDENTITY_CONTEXT_CHANGED", "IDENTITY_CHANGE_REFUSED", "NATIVE_IDENTITY_UNAVAILABLE", "IDENTITY_CONFLICT", "IDENTITY_OPERATION_NOT_FOUND", "PROJECT_NOT_FOUND", "ENVIRONMENT_NOT_FOUND", "IMPERSONATED_SESSION", "IDENTITY_CONTROL_DENIED":

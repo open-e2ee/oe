@@ -140,7 +140,11 @@
       },
       {
         "name": "OPEN_E2EE_PROTECTION_BYPASS",
-        "summary": "A protection bypass secret for the control URL. Login stores it with that session. It takes precedence over the stored bypass and never appears in output."
+        "summary": "A Vercel protection bypass secret for the control URL. Login stores it with that session. It takes precedence over the stored bypass and never appears in output. The production control URL ignores it."
+      },
+      {
+        "name": "OPEN_E2EE_ACCESS_SERVICE_TOKEN",
+        "summary": "A Cloudflare Access service token as ID:SECRET, for https://stage.console.open-e2ee.dev/api/cli and https://console-stage-workers.open-e2ee.dev/api/cli only. The CLI keeps it in memory and never stores it. Do not set it together with OPEN_E2EE_PROTECTION_BYPASS."
       },
       {
         "name": "OPEN_E2EE_ENV",

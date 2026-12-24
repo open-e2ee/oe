@@ -67,14 +67,14 @@ func TestDeprecatedAccessTokenNameSignsIn(t *testing.T) {
 func TestDeprecatedProtectionBypassNameReachesTheControlURL(t *testing.T) {
 	const bypass = "old-name-bypass"
 	store := credential.NewMemory()
-	storeCredential(t, store)
+	storeAt(t, store, customControlURL, credential.Credential{AccessToken: "test-token"})
 	var sent string
 	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		sent = request.Header.Get("x-vercel-protection-bypass")
 		return &http.Response{StatusCode: http.StatusUnauthorized, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"code":"UNAUTHORIZED"}`))}, nil
 	})}
 	var stdout, stderr bytes.Buffer
-	Run(t.Context(), []string{"--json", "auth", "status"}, Dependencies{
+	Run(t.Context(), []string{"--json", "--control-url", customControlURL, "auth", "status"}, Dependencies{
 		Store: store, HTTP: client, Out: &stdout, Err: &stderr, WorkingDir: t.TempDir(),
 		Getenv: environment(map[string]string{"OE_PROTECTION_BYPASS": bypass}),
 	})
