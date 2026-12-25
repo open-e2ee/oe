@@ -495,9 +495,10 @@ process. `oe` stops before the first request, with exit code 2, when:
 
 If Cloudflare Access blocks a request, `DEPLOYMENT_PROTECTION_REQUIRED` exits 5.
 
-`oe` does not follow a redirect from a control URL. Unless the redirect goes to the
-Cloudflare Access login of one of these URLs, the command fails with
-`CONTROL_REDIRECT_REFUSED` and exit code 1. Check `--control-url`.
+`oe` does not follow a redirect from a control URL or WorkOS authentication
+endpoint. Unless a control URL redirect goes to the Cloudflare Access login of
+one of these URLs, a control request fails with `CONTROL_REDIRECT_REFUSED` and
+exit code 1. Check `--control-url`.
 
 Under an agent, `oe` does not open the browser. It writes a pending event, then
 the result after the person approves, so start the command in the background and
@@ -570,7 +571,8 @@ never has a token. Protected CI uses a scoped `OPEN_E2EE_ACCESS_TOKEN` instead o
 login.
 
 `data.protectionBypass` is `{"source":"environment"}`,
-`{"source":"keychain"}`, or `{"source":"none"}`. Text output adds
+`{"source":"keychain"}`, or `{"source":"none"}` (including while
+`OPEN_E2EE_ACCESS_SERVICE_TOKEN` is in use). Text output adds
 `Protection bypass: environment.` or `Protection bypass: keychain.` only when
 a bypass is in use. Neither output format shows the value.
 
