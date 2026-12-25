@@ -38,9 +38,10 @@ These changes apply when `oe help` lists `OPEN_E2EE_ACCESS_SERVICE_TOKEN`.
   uses a Vercel bypass. `oe` ignores `OPEN_E2EE_PROTECTION_BYPASS` there and drops
   the stored bypass when it next saves the session. Remove the variable from
   scripts that use only production.
-- `oe` no longer follows a redirect from a control URL. It fails with
-  `CONTROL_REDIRECT_REFUSED` and exit code 1. If a script sets `--control-url` to an
-  address that redirects, set the final address.
+- `oe` no longer follows redirects from control URLs or WorkOS authentication
+  form requests. A control URL redirect fails with `CONTROL_REDIRECT_REFUSED`
+  and exit code 1. If a script sets `--control-url` to an address that
+  redirects, set the final address.
 - Set `OPEN_E2EE_ACCESS_SERVICE_TOKEN` to a Cloudflare Access service token, as
   `ID:SECRET`, for `https://stage.console.open-e2ee.dev/api/cli` or
   `https://console-stage-workers.open-e2ee.dev/api/cli`. `oe` never stores it, so set
