@@ -478,6 +478,69 @@ func TestProviderRefusalsNameTheRemedy(t *testing.T) {
 	}
 }
 
+// Without the Access token, a refusal that carries no console code still comes
+// from the provider on staging. Production has no provider to blame.
+func TestCodelessRefusalsWithoutTheAccessToken(t *testing.T) {
+	const (
+		session      = "/api/cli/v1/auth/session"
+		identityPath = "/api/cli/v1/projects/identity-check/identity"
+		protected    = "DEPLOYMENT_PROTECTION_REQUIRED"
+		accessJSON   = `{"message":"Forbidden","status_code":403}`
+		wafHTML      = "<!DOCTYPE html><html><body>Sorry, you have been blocked</body></html>"
+	)
+	t.Setenv("OPEN_E2EE_ACCESS_TOKEN", "")
+	status, identityCurrent := []string{"auth", "status"}, []string{"--env", "sandbox", "identity", "current"}
+	for _, test := range []struct {
+		name, target, path string
+		args               []string
+		status             int
+		body               string
+		exit               int
+		code               string
+	}{
+		{"staging Access 403", stagingControlURL, session, status, 403, accessJSON, exitPersonAction, protected},
+		{"staging WAF 403", stagingControlURL, session, status, 403, wafHTML, exitPersonAction, protected},
+		{"staging empty 401", stagingControlURL, session, status, 401, "", exitPersonAction, protected},
+		{"staging Access redirect", stagingControlURL, session, status, 302, "", exitPersonAction, protected},
+		{"staging console 401", stagingControlURL, session, status, 401, `{"code":"AUTHENTICATION_REQUIRED","message":"Denied."}`, exitAuthentication, "AUTHENTICATION_REQUIRED"},
+		{"staging console 403", stagingControlURL, session, status, 403, `{"code":"FORBIDDEN","message":"Denied."}`, exitFailure, "FORBIDDEN"},
+		{"staging identity Access 403", stagingControlURL, identityPath, identityCurrent, 403, accessJSON, exitPersonAction, protected},
+		{"staging identity WAF 403", stagingControlURL, identityPath, identityCurrent, 403, wafHTML, exitPersonAction, protected},
+		{"staging identity empty 401", stagingControlURL, identityPath, identityCurrent, 401, "", exitPersonAction, protected},
+		{"staging identity Access redirect", stagingControlURL, identityPath, identityCurrent, 302, "", exitPersonAction, protected},
+		{"staging identity console 403", stagingControlURL, identityPath, identityCurrent, 403, `{"code":"IDENTITY_CONTROL_DENIED","message":"Denied."}`, exitFailure, "IDENTITY_CONTROL_DENIED"},
+		{"production WAF 403", defaultControlURL, session, status, 403, wafHTML, exitFailure, "CONTROL_ERROR"},
+		{"production empty 401", defaultControlURL, session, status, 401, "", exitAuthentication, "AUTHENTICATION_REQUIRED"},
+		{"production Access redirect", defaultControlURL, session, status, 302, "", exitFailure, "CONTROL_REDIRECT_REFUSED"},
+	} {
+		for _, stored := range []string{"stored-bypass", ""} {
+			t.Run(test.name+"/bypass="+stored, func(t *testing.T) {
+				p := newProviderSwitch(t)
+				storeAt(t, p.store, test.target, credential.Credential{
+					AccessToken: sessionToken(), RefreshToken: "refresh", ExpiresAt: "2099-01-01T00:00:00Z", ProtectionBypass: stored,
+				})
+				p.answer[test.path] = func(w http.ResponseWriter, _ *http.Request) {
+					if test.status == http.StatusFound {
+						w.Header().Set("Location", "https://redirected.example/cdn-cgi/access/login")
+					}
+					w.WriteHeader(test.status)
+					io.WriteString(w, test.body)
+				}
+				exit, result := p.run(p.store, test.target, nil, Dependencies{WorkingDir: p.directory}, test.args...)
+				if exit != test.exit || result.Code != test.code {
+					t.Errorf("exit=%d code=%q; want exit=%d code=%q", exit, result.Code, test.exit, test.code)
+				}
+				if test.code == protected && (result.Next != "" || !strings.Contains(result.Error, "OPEN_E2EE_ACCESS_SERVICE_TOKEN")) {
+					t.Errorf("next=%q error=%q; want no next command and a remedy that names the Access token", result.Next, result.Error)
+				}
+				if p.leaked {
+					t.Error("oe followed the redirect or sent a provider credential to WorkOS")
+				}
+			})
+		}
+	}
+}
+
 type countingStore struct {
 	credential.Store
 	gets int
