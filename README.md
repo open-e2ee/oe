@@ -475,10 +475,11 @@ For a control URL behind Cloudflare Access, set `OPEN_E2EE_ACCESS_SERVICE_TOKEN`
 the service token as `ID:SECRET` for each command. `oe` accepts it only for these
 exact control URLs:
 
-- `https://stage.console.open-e2ee.dev/api/cli`. Set the token when Cloudflare
-  Access protects this URL. Without the token, `oe` uses the Vercel bypass rules
-  above. A command that uses the token neither sends nor removes the stored
-  bypass.
+- `https://stage.console.open-e2ee.dev/api/cli`. Cloudflare Access protects this
+  URL. Unset both `OPEN_E2EE_PROTECTION_BYPASS` and `OE_PROTECTION_BYPASS`, and
+  set `OPEN_E2EE_ACCESS_SERVICE_TOKEN=ID:SECRET`. You do not need to run
+  `oe auth logout` to clear a stale stored Vercel bypass; a command that uses
+  the Access token neither sends nor removes it.
 - `https://console-stage-workers.open-e2ee.dev/api/cli`. This URL always needs the
   token and accepts no Vercel bypass.
 

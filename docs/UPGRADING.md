@@ -46,11 +46,14 @@ These changes apply when `oe help` lists `OPEN_E2EE_ACCESS_SERVICE_TOKEN`.
   `ID:SECRET`, for `https://stage.console.open-e2ee.dev/api/cli` or
   `https://console-stage-workers.open-e2ee.dev/api/cli`. `oe` never stores it, so set
   it for each command.
-- When `https://stage.console.open-e2ee.dev/api/cli` moves from Vercel to Cloudflare
-  Access, unset `OPEN_E2EE_PROTECTION_BYPASS` and set
-  `OPEN_E2EE_ACCESS_SERVICE_TOKEN`. If the host moves back, unset
-  `OPEN_E2EE_ACCESS_SERVICE_TOKEN`. Any stored Vercel bypass is still there. `oe`
-  refuses a command that has both variables.
+- `https://stage.console.open-e2ee.dev/api/cli` now uses Cloudflare Access
+  exclusively (Vercel deployment protection is retired). Unset both
+  `OPEN_E2EE_PROTECTION_BYPASS` and `OE_PROTECTION_BYPASS` in your shell and CI
+  scripts, and set `OPEN_E2EE_ACCESS_SERVICE_TOKEN=ID:SECRET`. `oe` refuses a
+  command that sets both a bypass variable and `OPEN_E2EE_ACCESS_SERVICE_TOKEN`.
+  You do not need to run `oe auth logout` or clear an existing stored keychain
+  bypass — upgraded `oe` (`v6.6.0` or later) authenticates cleanly with
+  `OPEN_E2EE_ACCESS_SERVICE_TOKEN` while leaving the stored profile intact.
 - If `oe` reports that the stored bypass holds an Access service token, run
   `oe auth logout`, then `oe auth login`.
 
