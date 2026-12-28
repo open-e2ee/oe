@@ -669,9 +669,9 @@ devices use the same account slot. A slot is free only after hosted deletion
 confirms capacity release. Removing a device or clearing local storage does not release
 it.
 
-The supported SDK methods are
-`deleteHostedSignalProtocolRelayAccount` and
-`readHostedSignalProtocolRelayAccountDeletion`. Keep their persistent storage
+The supported SDK methods on `@open-e2ee/signal-protocol-sdk/relay` are
+`deleteAccount` and
+`readAccountDeletion`. Keep their persistent storage
 and require `capacityRelease: 'released'` before expecting a free slot.
 
 In JSON, `data.variable` names the variable that the application reads (see
