@@ -106,8 +106,8 @@ oe identity operation cancel --kind selection --operation-id ID --env sandbox
   - `verifyMemberStatement()` and `verifyAndBind()` verify short-lived
     Ed25519 signed member statements offline against the environment's Relay
     scope ID (`signalRelayScopeId`).
-- **Device-side helpers (`@open-e2ee/signal-protocol-sdk`):**
-  - `hostedSignalProtocolRelayMemberIdentity(client)` exposes `currentMember()`,
+- **Device-side helpers (`@open-e2ee/signal-protocol-sdk/relay`):**
+  - `client.members` on a client created with `createRelayClient()` exposes `currentMember()`,
     `findMember(subject)`, `findMembers(subjects)` (requires open member lookup),
     and `memberStatement({ getIdentityAssertion })` (requires an assertion or
     callback).
